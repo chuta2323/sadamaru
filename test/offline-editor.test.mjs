@@ -8,18 +8,26 @@ try{
   const page=await context.newPage(),errors=[],requests=[];
   page.on("pageerror",error=>errors.push(error.message));
   page.on("request",request=>requests.push(request.url()));
+  await context.addInitScript(()=>{
+    if(!localStorage.getItem("modelium.next.v1")){
+      localStorage.setItem("modelium.next.v1",JSON.stringify({version:3,source:"flowchart TD\n A[SavedBeforeRename]",positions:{A:{x:100,y:100}},labels:{},routes:{}}));
+    }
+  });
   await page.goto("http://127.0.0.1:8765/");
+  assert.match(await page.title(),/^sadamaru\./);
+  assert.equal(await page.locator("header .brand").textContent(),"sadamaru.");
+  await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("modelium-shell-2.2.1")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-2.2.2")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("modelium-shell-2.2.1"));
+  assert.ok(cache.keys.includes("sadamaru-shell-2.2.2"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.2.1")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.2.2")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -105,6 +113,34 @@ try{
   assert.equal(await page.locator("#edgePalette button").count(),9);
   assert.equal(await page.locator('#edgePalette button[aria-pressed=true]').count(),1);
   assert.equal(await page.locator('#edgePalette button[data-op="o--"] svg line').getAttribute("marker-start"),"url(#edge-palette-5-diamond)");
+  const typeButtons=page.locator("#diagramTypes button");
+  assert.equal(await typeButtons.count(),4);
+  assert.equal(await page.locator('#diagramTypes button[data-type="class"]').getAttribute("aria-pressed"),"true");
+  const beforeChange=await readState();
+  await page.locator('#diagramTypes button[data-type="class"]').click();
+  assert.deepEqual(await readState(),beforeChange);
+  page.once("dialog",dialog=>dialog.dismiss());
+  await page.locator('#diagramTypes button[data-type="state"]').click();
+  assert.deepEqual(await readState(),beforeChange);
+  assert.equal(await page.locator('#diagramTypes button[data-type="class"]').getAttribute("aria-pressed"),"true");
+  page.once("dialog",dialog=>dialog.accept());
+  await page.locator('#diagramTypes button[data-type="state"]').click();
+  assert.equal(await source.inputValue(),"stateDiagram-v2\n");
+  assert.equal(await page.locator('#diagramTypes button[data-type="state"]').getAttribute("aria-pressed"),"true");
+  assert.equal(await page.locator('#diagramTypes button[aria-pressed=true]').count(),1);
+  await page.locator("#undo").click();
+  assert.deepEqual(await readState(),beforeChange);
+  assert.equal(await page.locator('#diagramTypes button[data-type="class"]').getAttribute("aria-pressed"),"true");
+  await page.locator("#redo").click();
+  assert.equal(await page.locator('#diagramTypes button[data-type="state"]').getAttribute("aria-pressed"),"true");
+  await page.locator("#mermaidMode").click();
+  assert.equal(await page.locator("#diagramTypes").isVisible(),false);
+  await source.fill(diagrams[3][0]);
+  await page.locator("#diagramMode").click();
+  assert.equal(await page.locator('#diagramTypes button[data-type="sequence"]').getAttribute("aria-pressed"),"true");
+  await page.setViewportSize({width:390,height:844});
+  const sizes=await typeButtons.evaluateAll(buttons=>buttons.map(button=>({w:button.offsetWidth,h:button.offsetHeight})));
+  assert.ok(sizes.every(size=>size.w>=44&&size.h>=44));
   assert.deepEqual(errors,[]);
   console.log("PASS source preservation, lazy preview, recovery, GUI edit, mode switch and history");
 }finally{

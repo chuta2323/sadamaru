@@ -1,8 +1,9 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=2.2.1";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort} from "./layout.mjs?v=2.2.1";
-import {createPreview} from "./mermaid-preview.mjs?v=2.2.1";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=2.2.2";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort} from "./layout.mjs?v=2.2.2";
+import {createPreview} from "./mermaid-preview.mjs?v=2.2.2";
 const NS="http://www.w3.org/2000/svg";
+// Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
 const MAX_HISTORY=50,MAX_SOURCE=100000,MAX_COORD=12000;
 const $=id=>document.getElementById(id),canvas=$("canvas"),source=$("source"),surface=$("surface");
@@ -89,17 +90,6 @@ function persist(){
 function restore(from,to){
   flush();if(!from.length)return;
   to.push(snapshot());state=project(JSON.parse(from.pop()));lastValidGraph=null;source.value=state.source;selection=null;rebuild();
-}
-/** @brief Populate an option list without unnecessarily replacing it.
- * @param [in] id Select element ID.
- * @param [in] values Value-to-label mapping.
- */
-function options(id,values){
-  const el=$(id),key=JSON.stringify(values);
-  if(el.dataset.key===key)return;
-  const previous=el.value;
-  el.replaceChildren(...Object.entries(values).map(([value,name])=>{const o=document.createElement("option");o.value=value;o.textContent=name;return o;}));
-  el.dataset.key=key;if(Object.hasOwn(values,previous)){el.value=previous;}
 }
 /** @brief Build diagram rectangles from persisted or generated positions.
  * @return Map of node geometry.
@@ -271,7 +261,10 @@ function zoomAt(scale,x=surface.clientWidth/2,y=surface.clientHeight/2){
  */
 function controls(){
   const editable=!!graph,type=detectType(state.source);
-  if(type){$("type").value=type;palette(type);edgePalette(type);}
+  for(const button of $("diagramTypes").querySelectorAll("button")){
+    button.setAttribute("aria-pressed",String(button.dataset.type===type));
+  }
+  if(type){palette(type);edgePalette(type);}
   for(const button of $("shapePanel").querySelectorAll("button")){button.disabled=!editable;}
   $("reset").disabled=!editable;
   $("duplicate").disabled=!editable||selection?.kind!=="node"||["start","end"].includes(graph?.nodes.find(n=>n.id===selection?.id)?.kind);
@@ -419,15 +412,22 @@ async function png(drawing){
   }finally{URL.revokeObjectURL(url);}
 }
 source.addEventListener("input",()=>{if(timer!==null){clearTimeout(timer);}timer=setTimeout(()=>{timer=null;flush();},220);});
-options("type",Object.fromEntries(Object.entries(TYPES).map(([id,t])=>[id,t[0]])));
-$("type").onchange=()=>{const type=$("type").value;flush();if(detectType(state.source)===type)return;if(!confirm("図種を変更して新規作成しますか？")){$("type").value=detectType(state.source)??"flow";return;}newDrawing(type);};
+$("diagramTypes").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-type]");
+  if(!button||drag)return;
+  finishInline(true);flush();
+  const type=button.dataset.type;
+  if(detectType(state.source)===type)return;
+  if(!confirm("図種を変更して新規作成しますか？"))return;
+  newDrawing(type);
+});
 /** @brief Start a new drawing of the selected type.
  * @param [in] type Diagram type.
  */
 function newDrawing(type){
   const before=snapshot();state={source:TYPES[type][1]+"\n",positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)};view={x:0,y:0,scale:1};lastValidGraph=null;source.value=state.source;selection=null;storageBlocked=false;remember(before);rebuild();
 }
-$("new").onclick=()=>{flush();if(confirm("新しい図面を作成しますか？")){newDrawing($("type").value);}};
+$("new").onclick=()=>{flush();if(confirm("新しい図面を作成しますか？")){newDrawing(detectType(state.source)??"flow");}};
 $("undo").onclick=()=>restore(undo,redo);$("redo").onclick=()=>restore(redo,undo);
 /** @brief Add a supported shape at a world coordinate or the viewport center.
  * @param [in] kind Node type.
@@ -466,7 +466,7 @@ function palette(type){
     else{icon.append(svg("rect",{x:4,y:6,width:56,height:30,rx:["terminal","state"].includes(kind)?12:0,...attrs}));if(kind==="class"){icon.append(svg("path",{d:"M4 17H60M4 26H60",...attrs}));}}
     const caption=document.createElement("span");caption.textContent=name;button.append(icon,caption);
     button.onclick=()=>addNode(kind);
-    button.addEventListener("dragstart",event=>{event.dataTransfer.setData("application/x-modelium-shape",kind);event.dataTransfer.effectAllowed="copy";});
+    button.addEventListener("dragstart",event=>{event.dataTransfer.setData("application/x-sadamaru-shape",kind);event.dataTransfer.effectAllowed="copy";});
     return button;
   }));
 }
@@ -509,8 +509,8 @@ function duplicate(){
   });
 }
 $("duplicate").onclick=duplicate;
-canvas.addEventListener("dragover",e=>{if(graph&&e.dataTransfer.types.includes("application/x-modelium-shape")){e.preventDefault();e.dataTransfer.dropEffect="copy";}});
-canvas.addEventListener("drop",e=>{if(!graph)return;const kind=e.dataTransfer.getData("application/x-modelium-shape");if(Object.hasOwn(NODE_TYPES[graph.type],kind)){e.preventDefault();addNode(kind,point(e));}});
+canvas.addEventListener("dragover",e=>{if(graph&&e.dataTransfer.types.includes("application/x-sadamaru-shape")){e.preventDefault();e.dataTransfer.dropEffect="copy";}});
+canvas.addEventListener("drop",e=>{if(!graph)return;const kind=e.dataTransfer.getData("application/x-sadamaru-shape");if(Object.hasOwn(NODE_TYPES[graph.type],kind)){e.preventDefault();addNode(kind,point(e));}});
 $("remove").onclick=remove;
 $("reset").onclick=()=>{flush();if(!graph)return;const before=snapshot();state.positions=Object.create(null);state.labels=Object.create(null);state.routes=Object.create(null);view={x:0,y:0,scale:1};remember(before);render();controls();persist();};
 $("apply").onclick=()=>{if(!selection)return;const selected=selection,value=$("label").value,members=$("members").value;edit(g=>{const item=(selected.kind==="node"?g.nodes:g.edges).find(n=>n.id===selected.id);if(!item)return;if(!["start","end"].includes(item.kind)){item.label=value;}if(g.type==="class"&&selected.kind==="node"){item.members=members.split(/\r?\n/).filter(Boolean);}});};
@@ -688,9 +688,9 @@ $("file").onchange=async e=>{
     const before=snapshot();state=next;lastValidGraph=null;source.value=next.source;selection=null;storageBlocked=false;remember(before);rebuild();if(!graph){setMode("mermaid");}
   }catch(error){status("status",error.message,true);}
 };
-$("save").onclick=()=>{flush();download("modelium.json","application/json",JSON.stringify(JSON.parse(snapshot()),null,2));};
-$("sourceSave").onclick=()=>{flush();download("modelium.mmd","text/plain;charset=utf-8",state.source);};
-$("svgSave").onclick=()=>{try{download("modelium.svg","image/svg+xml",exportDrawing().source);}catch(error){status("status",error.message,true);}};
+$("save").onclick=()=>{flush();download("sadamaru.json","application/json",JSON.stringify(JSON.parse(snapshot()),null,2));};
+$("sourceSave").onclick=()=>{flush();download("sadamaru.mmd","text/plain;charset=utf-8",state.source);};
+$("svgSave").onclick=()=>{try{download("sadamaru.svg","image/svg+xml",exportDrawing().source);}catch(error){status("status",error.message,true);}};
 $("pngCopy").onclick=async()=>{
   if(copying||mode!=="diagram")return;copying=true;controls();
   try{

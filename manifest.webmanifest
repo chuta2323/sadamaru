@@ -1,8 +1,8 @@
 {
   "id": "./",
-  "name": "modelium.",
-  "short_name": "modelium.",
-  "description": "構想が、形になる。Mermaid・UML・フローチャートエディタ",
+  "name": "sadamaru.",
+  "short_name": "sadamaru.",
+  "description": "構想が、定まる。Mermaid・UML・フローチャートエディタ",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",
@@ -11,13 +11,13 @@
   "theme_color": "#10151e",
   "icons": [
     {
-      "src": "./icons/icon-192.png?v=2.2.1",
+      "src": "./icons/icon-192.png?v=2.2.2",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./icons/icon-512.png?v=2.2.1",
+      "src": "./icons/icon-512.png?v=2.2.2",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"

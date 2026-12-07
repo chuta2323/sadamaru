@@ -3,7 +3,6 @@ on:
   push:
     branches:
       - main
-      - verify/v2.2.0
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,7 +25,7 @@ jobs:
           npx playwright install chromium --with-deps
       - name: Test offline editing and source recovery
         run: |
-          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/modelium-server.log 2>&1 &
+          python3 -m http.server 8765 --bind 127.0.0.1 > /tmp/sadamaru-server.log 2>&1 &
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8765/ > /dev/null && break; sleep 1; done
           curl --fail --silent http://127.0.0.1:8765/ > /dev/null
           node test/offline-editor.test.mjs
