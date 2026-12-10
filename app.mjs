@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=2.2.2";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort} from "./layout.mjs?v=2.2.2";
-import {createPreview} from "./mermaid-preview.mjs?v=2.2.2";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,parseCommand} from "./model.mjs?v=2.3.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,commandPosition} from "./layout.mjs?v=2.3.0";
+import {createPreview} from "./mermaid-preview.mjs?v=2.3.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -275,6 +275,8 @@ function controls(){
   $("invalidDrawing").hidden=editable;
   const item=selection&&graph?(selection.kind==="node"?graph.nodes:graph.edges).find(n=>n.id===selection.id):null;
   $("inspector").hidden=!editable||!item;
+  $("commandBar").hidden=mode!=="diagram"||graph?.type!=="flow";
+  $("commandSource").textContent=selection?.kind==="node"&&item?"接続元: "+item.label:"接続なし";
   if(item){
     $("label").value=item.label;$("label").disabled=["start","end"].includes(item.kind);
     $("membersBox").hidden=!(graph.type==="class"&&selection.kind==="node");
@@ -318,18 +320,20 @@ function flush(){
 }
 /** @brief Apply a GUI operation transactionally and serialize its supported model.
  * @param [in] change Model mutation.
+ * @retval true Mutation committed.
+ * @retval false Mutation rejected without changing the project.
  */
 function edit(change){
-  flush();if(!graph)return;
-  const before=snapshot(),next=structuredClone(graph);
+  flush();if(!graph)return false;
+  const before=snapshot(),next=structuredClone(graph),previousSelection=selection;
   try{
     for(const [id,r] of rectangles()){if(!Object.hasOwn(state.positions,id)){state.positions[id]={x:r.x,y:r.y};}}
     change(next);
     const code=serialize(next);const parsed=parse(code);
     if(parsed.nodes.length!==next.nodes.length||parsed.edges.length!==next.edges.length){throw Error("Mermaidに変換できない図形・接続があります。");}
-    state.source=code;source.value=code;remember(before);rebuild();
+    state.source=code;source.value=code;remember(before);rebuild();return true;
   }catch(error){
-    state=project(JSON.parse(before));source.value=state.source;rebuild();status("status",error.message,true);
+    state=project(JSON.parse(before));selection=previousSelection;source.value=state.source;rebuild();status("status",error.message,true);return false;
   }
 }
 /** @brief Connect two nodes in the current diagram.
@@ -450,6 +454,51 @@ function addNode(kind,location){
     g.nodes.push(node);state.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
   });
 }
+/** @brief Create a flowchart node and its optional connector in one transaction. */
+function executeCommand(){
+  if(mode!=="diagram"||drag)return;
+  finishInline(true);flush();
+  if(graph?.type!=="flow")return;
+  const input=$("commandInput");
+  if(!input.value.trim())return;
+  let command;
+  try{
+    command=parseCommand(input.value);
+  }catch(error){
+    status("status",error.message,true);return;
+  }
+  const from=selection?.kind==="node"?selection.id:null;
+  let created;
+  const success=edit(g=>{
+    const map=rectangles(),origin=map.get(from)??null;
+    const id=newId(g,command.kind),node={id,...command,members:[]},dims=size(node,g.type);
+    const center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
+    const position=commandPosition(dims,[...map.values()],origin,center,g.direction,MAX_COORD);
+    g.nodes.push(node);state.positions[id]=position;
+    if(origin){
+      const target={...position,...dims,node};
+      const fromPort=nearestPort(origin,{x:target.x+target.w/2,y:target.y+target.h/2});
+      const toPort=nearestPort(target,{x:origin.x+origin.w/2,y:origin.y+origin.h/2});
+      const edgeId="e"+g.edges.length;
+      g.edges.push({id:edgeId,from,to:id,op:edgeOp,label:""});
+      state.routes[edgeId]={mode:"orthogonal",fromPort,toPort};
+    }
+    selection={kind:"node",id};created={...position,...dims};
+  });
+  if(!success)return;
+  // Keep the new node visible while leaving the rest of the drawing in place.
+  const w=surface.clientWidth/view.scale,h=surface.clientHeight/view.scale,margin=24/view.scale;
+  const left=created.x-margin,right=created.x+created.w+margin,top=created.y-margin,bottom=created.y+created.h+margin;
+  view.x=right-left>w?created.x+(created.w-w)/2:Math.min(left,Math.max(view.x,right-w));
+  view.y=bottom-top>h?created.y+(created.h-h)/2:Math.min(top,Math.max(view.y,bottom-h));
+  viewport();input.value="";input.focus({preventScroll:true});
+  status("status",from?"図形を追加・接続しました。":"図形を追加しました。");
+}
+$("commandInput").addEventListener("keydown",event=>{
+  if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
+  event.preventDefault();executeCommand();
+});
+$("commandRun").onclick=executeCommand;
 /** @brief Show the shape palette for the current diagram type.
  * @param [in] type Diagram type.
  */

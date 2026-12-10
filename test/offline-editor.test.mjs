@@ -9,6 +9,7 @@ try{
   page.on("pageerror",error=>errors.push(error.message));
   page.on("request",request=>requests.push(request.url()));
   await context.addInitScript(()=>{
+    if(window!==window.top)return;
     if(!localStorage.getItem("modelium.next.v1")){
       localStorage.setItem("modelium.next.v1",JSON.stringify({version:3,source:"flowchart TD\n A[SavedBeforeRename]",positions:{A:{x:100,y:100}},labels:{},routes:{}}));
     }
@@ -22,12 +23,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-2.2.2")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-2.3.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-2.2.2"));
+  assert.ok(cache.keys.includes("sadamaru-shell-2.3.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.2.2")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.3.0")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -141,7 +142,57 @@ try{
   await page.setViewportSize({width:390,height:844});
   const sizes=await typeButtons.evaluateAll(buttons=>buttons.map(button=>({w:button.offsetWidth,h:button.offsetHeight})));
   assert.ok(sizes.every(size=>size.w>=44&&size.h>=44));
+  assert.equal(await page.locator("#commandBar").isVisible(),false);
+  await page.setViewportSize({width:1280,height:800});
+  await page.locator("#mermaidMode").click();
+  await source.fill("flowchart TD\n");
+  await page.locator("#diagramMode").click();
+  const command=page.locator("#commandInput");
+  await command.waitFor({state:"visible"});
+  const run=async value=>{
+    await command.fill(value);
+    await command.press("Enter");
+    assert.equal(await command.inputValue(),"");
+    assert.equal(await command.evaluate(input=>document.activeElement===input),true);
+  };
+  await run("@開始");
+  await run("?判定");
+  const prior=await readState();
+  await run(">出力");
+  const cliState=await readState();
+  assert.match(cliState.source,/N1\(\["開始"\]\)/);
+  assert.match(cliState.source,/N2\{"判定"\}/);
+  assert.match(cliState.source,/N3\[\/"出力"\/\]/);
+  assert.match(cliState.source,/N1 --> N2/);
+  assert.match(cliState.source,/N2 --> N3/);
+  assert.equal(await page.locator("#canvas [data-node]").count(),3);
+  assert.equal(await page.locator("#canvas [data-edge]").count(),2);
+  assert.ok(cliState.positions.N2.y>cliState.positions.N1.y+60);
+  assert.ok(cliState.positions.N3.y>cliState.positions.N2.y+100);
+  await command.fill("?");
+  await command.press("Enter");
+  assert.equal(await command.inputValue(),"?");
+  assert.deepEqual(await readState(),cliState);
+  await command.fill("IME");
+  await command.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+  assert.deepEqual(await readState(),cliState);
+  await page.locator("#undo").click();
+  assert.deepEqual(await readState(),prior);
+  await page.locator("#redo").click();
+  assert.deepEqual(await readState(),cliState);
+  await page.locator('#canvas [data-node="N1"]').getByText("開始",{exact:true}).click();
+  await run("別処理");
+  assert.match(await source.inputValue(),/N1 --> N4/);
+  assert.doesNotMatch(await source.inputValue(),/N3 --> N4/);
+  await page.locator("#mermaidMode").click();
+  await frame.locator("#diagram svg").getByText("別処理",{exact:true}).first().waitFor({timeout:30000});
+  assert.equal(await page.locator("#commandBar").isVisible(),false);
+  await page.locator("#diagramMode").click();
+  await page.locator("#canvas").getByText("別処理",{exact:true}).waitFor();
+  await page.reload();
+  assert.match(await source.inputValue(),/N1 --> N4/);
   assert.deepEqual(errors,[]);
+  console.log("PASS command placement, chaining, branching, IME, undo/redo and Mermaid sync");
   console.log("PASS source preservation, lazy preview, recovery, GUI edit, mode switch and history");
 }finally{
   await browser.close();
