@@ -40,11 +40,11 @@ try{
     }
   });
   await page.goto("http://127.0.0.1:8765/");
-  assert.match(await page.title(),/^sadamaru\./);
-  assert.equal(await page.locator("header .logo").textContent(),"sadamaru.");
+  assert.match(await page.title(),/^> sadamaru\./);
+  assert.equal(await page.locator("header .logo").textContent(),"> sadamaru.");
   assert.equal(await page.locator("body").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(16, 21, 30)");
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
-  assert.equal(await page.locator("header .logo-dot").evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
+  assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);

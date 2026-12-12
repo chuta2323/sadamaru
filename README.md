@@ -1,10 +1,10 @@
-# sadamaru.
+# > sadamaru.
 
 **― 構想が、定まる。**
 
 Mermaidコードと図を連動して編集できるWebエディタ。
 
-**[sadamaru. を開く](https://chuta2323.github.io/sadamaru/)**
+**[> sadamaru. を開く](https://chuta2323.github.io/sadamaru/)**
 
 Ver.3.3.4
 
