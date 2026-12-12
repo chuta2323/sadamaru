@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.3";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.3";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.3";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.4";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.4";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.4";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -10,6 +10,7 @@ const $=id=>document.getElementById(id),canvas=$("canvas"),source=$("source"),su
 let state={source:example("flow"),positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)},graph=null,selection=null,drag=null;
 let undo=[],redo=[],timer=null,storageBlocked=false,copying=false,lastSaved="",lastTap=null;
 let view={x:0,y:0,scale:1},inline=null,mode="diagram",lastValidGraph=null,edgeOp="-->";
+let lastFlowKind=null;
 const touches=new Map();
 let pinch=null;
 let rectangleCache=null,pathCache=null,dragFrame=0,dragPreview=null;
@@ -349,7 +350,7 @@ function render(){
   if(inline?.kind==="message"){
     const points=messagePath(inline);
     if(points){
-      canvas.append(svg("polyline",{points:points.map(p=>p.x+","+p.y).join(" "),fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5,"pointer-events":"none","data-message-draft":"true"}));
+      canvas.append(svg("polyline",{points:points.map(p=>p.x+","+p.y).join(" "),...edgeAppearance(inline.op,"","#f97316"),opacity:.65,"pointer-events":"none","data-message-draft":"true"}));
     }
   }
   if(inline?.kind==="draft"){
@@ -357,7 +358,7 @@ function render(){
     const map=rectangles(),origin=map.get(inline.from);
     if(origin){
       const points=route(inline.nodeKind==="start"?r:origin,inline.nodeKind==="start"?origin:r,graph.type==="sequence",graph.edges.length,{},[...map.values()],diagramPaths(map).values()).map(p=>p.x+","+p.y).join(" ");
-      ghost.append(svg("polyline",{points,fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5}));
+      ghost.append(svg("polyline",{points,...edgeAppearance(inline.op,"","#f97316")}));
     }
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
   }
@@ -434,6 +435,7 @@ function controls(){
 function rebuild(){
   try{
     graph=parse(state.source);
+    if(graph.type!=="flow"||!graph.nodes.length){lastFlowKind=null;}
     lastValidGraph=graph;
     if(selection&&!(selection.kind==="node"?graph.nodes:graph.edges).some(n=>n.id===selection.id)){selection=null;}
     canvas.removeAttribute("hidden");render();
@@ -599,6 +601,7 @@ $("diagramTypes").addEventListener("click",event=>{
  * @param [in] type Diagram type.
  */
 function newDrawing(type){
+  lastFlowKind=null;
   const before=snapshot();state={source:TYPES[type][1]+"\n",positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)};view={x:0,y:0,scale:1};lastValidGraph=null;source.value=state.source;selection=null;storageBlocked=false;remember(before);rebuild();
 }
 $("new").onclick=()=>{flush();if(confirm("新しい図面を作成しますか？")){newDrawing(detectType(state.source)??"flow");}};
@@ -677,13 +680,16 @@ function startDraft(from=null,kind=null){
   const origin=graph.nodes.find(n=>n.id===from);
   if(from&&!origin)return;
   if(origin?.kind==="end"){status("status","終了状態からは接続できません。",true);return;}
-  const kinds=draftKinds(from),nodeKind=kinds.includes(kind)?kind:kinds[0],draft={kind:"draft",from,nodeKind,op:edgeOp};
+  const kinds=draftKinds(from);
+  const preferred=kind??origin?.kind??(graph.type==="flow"&&graph.nodes.length?lastFlowKind??graph.nodes.at(-1).kind:null);
+  const nodeKind=kinds.includes(preferred)?preferred:kinds[0],draft={kind:"draft",from,nodeKind,op:edgeOp};
   try{
     draft.rect=draftRectangle(draft,NODE_TYPES[graph.type][nodeKind]);
   }catch(error){
     status("status",error.message,true);return;
   }
   inline=draft;
+  if(graph.type==="flow"){lastFlowKind=nodeKind;}
   const input=$("inlineText");
   input.value="";input.placeholder=NODE_TYPES[graph.type][nodeKind];input.hidden=false;
   controls();render();reveal(draft.rect);input.focus({preventScroll:true});
@@ -700,6 +706,9 @@ function cycleDraft(reverse){
   const current=draft?.nodeKind??node?.kind;
   if(!kinds.includes(current))return;
   if(kinds.length<2){
+    if(draft?.from&&Object.keys(EDGE_TYPES[graph.type]).length>1){
+      cycleEdge(reverse);return;
+    }
     status("status","現在の接続関係で切り替え可能な図形はありません。");return;
   }
   const next=kinds[(kinds.indexOf(current)+(reverse?kinds.length-1:1))%kinds.length];
@@ -754,6 +763,7 @@ function changeNodeKind(id,next){
     }
   });
   if(ok){
+    if(graph.type==="flow"){lastFlowKind=next;}
     if(graph.type==="state"&&inline?.kind==="node"){
       inline.id=selection.id;$("inlineText").value=NODE_TYPES.state[next];
     }
@@ -768,7 +778,9 @@ function changeDraftKind(next){
   try{
     const candidate={...inline,nodeKind:next};
     candidate.rect=draftRectangle(candidate,NODE_TYPES[graph.type][next]);
-    inline=candidate;$("inlineText").placeholder=NODE_TYPES[graph.type][next];render();reveal(candidate.rect);
+    inline=candidate;
+    if(graph.type==="flow"){lastFlowKind=next;}
+    $("inlineText").placeholder=NODE_TYPES[graph.type][next];render();reveal(candidate.rect);
     status("status","図形: "+NODE_TYPES[graph.type][next]+" · Tab: 図形変更 · Enter: 次へ");
   }catch(error){
     status("status",error.message,true);
@@ -824,7 +836,7 @@ function startMessage(from,to=null){
   }));
   target.value=recipient;target.hidden=false;input.value="";input.placeholder="メッセージ";input.hidden=false;
   render();revealMessage();input.focus({preventScroll:true});controls();
-  status("status","Enter: 次のメッセージ · Tab: 宛先変更 · Ctrl+Enter: 確定 · Esc: 終了");
+  status("status","Enter: 次のメッセージ · Tab: 宛先変更 · 線種は接続線パレット · Ctrl+Enter: 確定");
 }
 /** @brief Center the viewport on the pending message. */
 function revealMessage(){
@@ -903,7 +915,8 @@ function continueDrawing(branch=false){
   if(pending?.nodeKind==="end")return;
   if(pending?.nodeKind==="start"&&pending.from)return;
   if(!branch){from=selection?.kind==="node"?selection.id:null;}
-  const kind=pending?.nodeKind==="start"?"state":pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
+  const committed=selection?.kind==="node"?graph.nodes.find(n=>n.id===selection.id):null;
+  const kind=pending?.nodeKind==="start"?"state":pending?.nodeKind??committed?.kind;
   if(graph.type==="sequence"&&graph.nodes.length>=2&&from){startMessage(from);return;}
   startDraft(graph.type==="sequence"?null:from,kind);
 }
@@ -986,6 +999,35 @@ function palette(type){
     return button;
   }));
 }
+/** @brief Synchronize the active relation type and its palette indication.
+ * @param [in] op Supported Mermaid relation operator.
+ */
+function chooseEdgeOp(op){
+  edgeOp=op;
+  for(const button of $("edgePalette").querySelectorAll("button")){
+    button.setAttribute("aria-pressed",String(button.dataset.op===op));
+  }
+}
+/** @brief Cycle a selected relation or a pending relation without changing its geometry.
+ * @param [in] reverse Cycle backward.
+ */
+function cycleEdge(reverse){
+  if(!graph||mode!=="diagram"||drag||pinch)return;
+  const entries=Object.keys(EDGE_TYPES[graph.type]);
+  if(entries.length<2)return;
+  const draft=inline?.kind==="draft"||inline?.kind==="message"?inline:null;
+  const edge=draft?null:graph.edges.find(e=>e.id===(inline?.kind==="edge"?inline.id:selection?.kind==="edge"?selection.id:null));
+  if(!draft&&!edge)return;
+  const current=draft?.op??edge.op;
+  const index=entries.indexOf(current),next=entries[(index+(reverse?entries.length-1:1))%entries.length];
+  if(draft){
+    draft.op=next;chooseEdgeOp(next);render();
+  }else{
+    if(!edit(g=>{g.edges.find(e=>e.id===edge.id).op=next;}))return;
+    chooseEdgeOp(next);
+  }
+  status("status","接続線: "+EDGE_TYPES[graph.type][next]+" · Tab: 種類変更");
+}
 /** @brief Build a graphical palette for the Mermaid relation types of the active diagram.
  * @param [in] type Diagram type.
  */
@@ -1005,14 +1047,15 @@ function edgePalette(type){
     icon.append(svg("line",{x1:7,y1:13,x2:57,y2:13,...edgeAppearance(op,prefix,"currentColor")}));
     const caption=document.createElement("span");caption.textContent=name;
     button.append(icon,caption);
-    button.addEventListener("pointerdown",event=>{if(inline?.kind==="draft"){event.preventDefault();}});
+    button.addEventListener("pointerdown",event=>{
+      if(inline?.kind==="draft"||inline?.kind==="message"){event.preventDefault();}
+    });
     button.onclick=()=>{
-      edgeOp=op;
-      if(inline?.kind==="draft"){inline.op=op;}
-      closeMenus();
-      for(const item of panel.querySelectorAll("button")){
-        item.setAttribute("aria-pressed",String(item.dataset.op===edgeOp));
+      chooseEdgeOp(op);
+      if(inline?.kind==="draft"||inline?.kind==="message"){
+        inline.op=op;render();
       }
+      closeMenus();
     };
     return button;
   }));
@@ -1099,7 +1142,7 @@ function finishInline(commit,retry=false){
   }
   if(!success&&retry){
     if(target.kind==="message"){
-      startMessage(target.from,target.to);input.value=value;
+      startMessage(target.from,target.to);inline.op=target.op;input.value=value;render();
     }else if(target.kind==="draft"){
       inline=target;input.hidden=false;input.placeholder=NODE_TYPES[graph.type][target.nodeKind];input.value=value;render();input.focus({preventScroll:true});
     }else{
@@ -1122,6 +1165,9 @@ $("inlineText").addEventListener("keydown",event=>{
   if(event.key==="Tab"&&inline?.kind==="message"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();const target=$("messageTarget"),n=target.options.length;
     changeMessageTarget(target.options[(target.selectedIndex+(event.shiftKey?n-1:1))%n].value);return;
+  }
+  if(event.key==="Tab"&&inline?.kind==="edge"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    event.preventDefault();cycleEdge(event.shiftKey);return;
   }
   if(event.key==="Tab"&&["draft","node"].includes(inline?.kind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();cycleDraft(event.shiftKey);return;
@@ -1369,8 +1415,15 @@ $("pngCopy").onclick=async()=>{
 document.addEventListener("keydown",e=>{
   if(e.isComposing||e.keyCode===229||e.target.closest("input,textarea,select,dialog")||drag&&e.key!=="Escape")return;
   if(e.key==="Escape"&&closeMenus()){e.preventDefault();return;}
-  if(mode==="diagram"&&graph&&(selection?.kind==="node"||graph.nodes.length===0)&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
-    e.preventDefault();if(!selection&&!inline){startDraft();}cycleDraft(e.shiftKey);return;
+  if(mode==="diagram"&&graph&&(selection||graph.nodes.length===0)&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
+    e.preventDefault();
+    if(selection?.kind==="edge"){
+      cycleEdge(e.shiftKey);
+    }else{
+      if(!selection&&!inline){startDraft();}
+      cycleDraft(e.shiftKey);
+    }
+    return;
   }
   if(mode==="diagram"&&e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&!e.target.closest("button")){
     e.preventDefault();continueDrawing(e.shiftKey);return;
@@ -1411,7 +1464,9 @@ function closeMenus(){
 }
 for(const [trigger,panel] of MENU_PAIRS){
   $(trigger).addEventListener("pointerdown",event=>{
-    if(inline?.kind==="draft"&&trigger!=="exportMenu"){event.preventDefault();}
+    if((inline?.kind==="draft"&&trigger!=="exportMenu")||(inline?.kind==="message"&&trigger==="edgeMenu")){
+      event.preventDefault();
+    }
   });
   $(trigger).onclick=()=>{
     const open=$(panel).hidden;

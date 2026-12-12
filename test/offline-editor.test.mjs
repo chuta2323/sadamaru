@@ -52,12 +52,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.3")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.4")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.3"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.4"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.3")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.4")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -295,6 +295,36 @@ try{
   assert.equal(await input.evaluate(el=>document.activeElement===el),true);
   await input.press("Control+Enter");
   assert.match(await source.inputValue(),/A\{"編集中"\}/);
+  // The first terminal is a default only, not a reset on subsequent Enter or resume.
+  await page.locator("#mermaidMode").click();await source.fill("flowchart TD\n");await page.locator("#diagramMode").click();
+  await well.click();await input.press("Tab");assert.equal(await input.getAttribute("placeholder"),"処理");
+  for(const label of ["Continue1","Continue2","Continue3"]){
+    await input.fill(label);await input.press("Enter");assert.equal(await input.getAttribute("placeholder"),"処理");
+  }
+  await input.fill("Continue4");await input.press("Control+Enter");
+  await page.keyboard.press("Escape");await page.locator("#canvas").focus();await page.keyboard.press("Enter");
+  assert.equal(await input.getAttribute("placeholder"),"処理");
+  await input.press("Escape");
+  assert.equal((await source.inputValue()).split("\n").filter(line=>/N\d+\["Continue\d+"\]/.test(line)).length,4);
+  // Cycle class connectors with Tab while selected and during label editing.
+  await page.locator("#mermaidMode").click();
+  await source.fill('classDiagram\n class A\n class B\n A --> B : Link');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  await page.locator('#canvas [data-label="e0"] text').click();
+  const edgeBefore=await readState();
+  await page.keyboard.press("Tab");assert.match(await source.inputValue(),/A -- B : Link/);
+  const edgeAfter=await readState();
+  assert.deepEqual(edgeAfter.routes,edgeBefore.routes);assert.deepEqual(edgeAfter.labels,edgeBefore.labels);assert.deepEqual(edgeAfter.positions,edgeBefore.positions);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),edgeBefore);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),edgeAfter);
+  await page.locator('#canvas [data-label="e0"] text').click();
+  await page.keyboard.press("Shift+Tab");assert.match(await source.inputValue(),/A --> B : Link/);
+  await page.keyboard.press("F2");await input.fill("EditedLink");await input.press("Tab");
+  assert.equal(await input.inputValue(),"EditedLink");await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/A -- B : EditedLink/);
+  await page.locator("#fit").click();
+  await page.locator('#canvas [data-node="B"] text').first().click();await page.keyboard.press("Enter");await input.press("Tab");
+  await input.fill("Child");await input.press("Control+Enter");assert.match(await source.inputValue(),/B <\|-- N1/);
   // Move an edge label independently of its route using both text and the dedicated grip.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n LabelA["元"] -->|Yes| LabelB["先"]');
