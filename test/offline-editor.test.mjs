@@ -307,6 +307,7 @@ try{
   await page.keyboard.press("Enter");await input.press("Tab");
   assert.equal(await input.getAttribute("placeholder"),"開始");
   await input.press("Enter");assert.match(await source.inputValue(),/\[\*\] --> A/);
+  await page.keyboard.press("Escape");
   await page.locator('#canvas [data-node="A"]').getByText("Ready",{exact:true}).click();
   await page.keyboard.press("Enter");await input.press("Tab");
   assert.equal(await input.getAttribute("placeholder"),"終了");
