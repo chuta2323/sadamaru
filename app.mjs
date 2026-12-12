@@ -158,7 +158,7 @@ function edgeAppearance(op,prefix="",ink="#333",chosen=false){
 function nodeGraphic(r,interactive){
   const {x,y,w,h,node:n}=r,chosen=interactive&&selection?.kind==="node"&&selection.id===n.id;
   const g=svg("g",interactive?{class:"node","data-node":n.id}:{});
-  const style={fill:"white",stroke:chosen?"#A84337":"#333","stroke-width":chosen?2.5:1.5};
+  const style={fill:"white",stroke:chosen?"#f97316":"#333","stroke-width":chosen?2.5:1.5};
   if(n.kind==="decision"){
     g.append(svg("polygon",{points:[x+w/2,y,x+w,y+h/2,x+w/2,y+h,x,y+h/2].join(" "),...style}));
   }else if(n.kind==="io"){
@@ -182,12 +182,12 @@ function nodeGraphic(r,interactive){
   if(interactive){
     if(chosen){g.setAttribute("data-active","true");}
     for(const [id,p] of Object.entries(ports(r))){
-      g.append(svg("circle",{cx:p.x,cy:p.y,r:5,fill:"white",stroke:"#A84337","stroke-width":1.5,class:"port","data-port":n.id,"data-port-id":id}));
+      g.append(svg("circle",{cx:p.x,cy:p.y,r:5,fill:"white",stroke:"#f97316","stroke-width":1.5,class:"port","data-port":n.id,"data-port-id":id}));
     }
     if(chosen&&!["start","end"].includes(n.kind)&&graph.type!=="sequence"){
       for(const [corner,dx,dy] of [["nw",0,0],["ne",1,0],["se",1,1],["sw",0,1]]){
         const px=x+w*dx+(dx?12:-12),py=y+h*dy+(dy?12:-12);
-        g.append(svg("rect",{x:px-4,y:py-4,width:8,height:8,fill:"white",stroke:"#A84337",class:"resize-handle","data-resize":corner}));
+        g.append(svg("rect",{x:px-4,y:py-4,width:8,height:8,fill:"white",stroke:"#f97316",class:"resize-handle","data-resize":corner}));
       }
     }
   }
@@ -208,17 +208,17 @@ function draw(parent,interactive){
   graph.edges.forEach((e,i)=>{
     const a=map.get(e.from),b=map.get(e.to);if(!a||!b)return;
     const geometry=state.routes[e.id]??{},points=route(a,b,sequence,i,geometry),coords=points.map(p=>p.x+","+p.y).join(" "),chosen=interactive&&selection?.kind==="edge"&&selection.id===e.id;
-    const attrs={points:coords,...edgeAppearance(e.op,"",chosen?"#A84337":"#333",chosen)};
+    const attrs={points:coords,...edgeAppearance(e.op,"",chosen?"#f97316":"#333",chosen)};
     const g=svg("g",interactive?{class:"edge","data-edge":e.id}:{});
     if(interactive){g.append(svg("polyline",{points:coords,fill:"none",stroke:"transparent","stroke-width":16}));}
     g.append(svg("polyline",attrs));content.append(g);
     if(chosen&&!sequence){
       const manual=geometry.points??[];
-      manual.forEach((p,index)=>handles.push(svg("rect",{x:p.x-4,y:p.y-4,width:8,height:8,fill:"white",stroke:"#A84337",class:"bend-handle","data-bend":e.id,"data-index":index})));
+      manual.forEach((p,index)=>handles.push(svg("rect",{x:p.x-4,y:p.y-4,width:8,height:8,fill:"white",stroke:"#f97316",class:"bend-handle","data-bend":e.id,"data-index":index})));
       for(let j=1;j<points.length;j++){
         if(Math.hypot(points[j].x-points[j-1].x,points[j].y-points[j-1].y)<24)continue;
         const p={x:(points[j].x+points[j-1].x)/2,y:(points[j].y+points[j-1].y)/2};
-        handles.push(svg("circle",{cx:p.x,cy:p.y,r:4,fill:"white",stroke:"#A84337",class:"bend-handle","data-insert-bend":e.id,"data-index":j-1}));
+        handles.push(svg("circle",{cx:p.x,cy:p.y,r:4,fill:"white",stroke:"#f97316",class:"bend-handle","data-insert-bend":e.id,"data-index":j-1}));
       }
     }
     if(e.label){
@@ -250,14 +250,14 @@ function render(){
     const origin=rectangles().get(inline.from);
     if(origin){
       const points=route(origin,r,graph.type==="sequence",graph.edges.length,{}).map(p=>p.x+","+p.y).join(" ");
-      ghost.append(svg("polyline",{points,fill:"none",stroke:"#A84337","stroke-dasharray":"5 4","stroke-width":1.5}));
+      ghost.append(svg("polyline",{points,fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5}));
     }
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
   }
   viewport();
   if(drag?.kind==="connect"&&drag.end){
     const r=rectangles().get(drag.id),p=r&&ports(r)[drag.port];
-    if(p){canvas.append(svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#A84337","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"}));}
+    if(p){canvas.append(svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"}));}
   }
 }
 /** @brief Zoom around a local viewport coordinate.
