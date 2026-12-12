@@ -193,6 +193,19 @@ function nodeGraphic(r,interactive){
   }
   return g;
 }
+/** @brief Compute shared connector geometry in stable model order.
+ * @param [in] map Node rectangle map.
+ * @return Map of edge IDs to polylines.
+ */
+function diagramPaths(map){
+  const paths=new Map(),obstacles=[...map.values()],sequence=graph.type==="sequence";
+  for(const [i,e] of graph.edges.entries()){
+    const a=map.get(e.from),b=map.get(e.to);
+    if(!a||!b)continue;
+    paths.set(e.id,route(a,b,sequence,i,state.routes[e.id]??{},obstacles,paths.values()));
+  }
+  return paths;
+}
 /** @brief Render diagram content and optionally interaction affordances.
  * @param [in] parent SVG root.
  * @param [in] interactive Include hit targets and selection.
@@ -204,10 +217,10 @@ function draw(parent,interactive){
   if(sequence){
     for(const r of map.values()){content.append(svg("line",{x1:r.x+r.w/2,x2:r.x+r.w/2,y1:r.y+r.h,y2:Math.max(220,190+graph.edges.length*60),stroke:"#777","stroke-dasharray":"6 4"}));}
   }
-  const labels=[],handles=[];
+  const labels=[],handles=[],paths=diagramPaths(map);
   graph.edges.forEach((e,i)=>{
     const a=map.get(e.from),b=map.get(e.to);if(!a||!b)return;
-    const geometry=state.routes[e.id]??{},points=route(a,b,sequence,i,geometry),coords=points.map(p=>p.x+","+p.y).join(" "),chosen=interactive&&selection?.kind==="edge"&&selection.id===e.id;
+    const geometry=state.routes[e.id]??{},points=paths.get(e.id),coords=points.map(p=>p.x+","+p.y).join(" "),chosen=interactive&&selection?.kind==="edge"&&selection.id===e.id;
     const attrs={points:coords,...edgeAppearance(e.op,"",chosen?"#f97316":"#333",chosen)};
     const g=svg("g",interactive?{class:"edge","data-edge":e.id}:{});
     if(interactive){g.append(svg("polyline",{points:coords,fill:"none",stroke:"transparent","stroke-width":16}));}
@@ -247,9 +260,9 @@ function render(){
   draw(canvas,true);
   if(inline?.kind==="draft"){
     const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
-    const origin=rectangles().get(inline.from);
+    const map=rectangles(),origin=map.get(inline.from);
     if(origin){
-      const points=route(origin,r,graph.type==="sequence",graph.edges.length,{}).map(p=>p.x+","+p.y).join(" ");
+      const points=route(origin,r,graph.type==="sequence",graph.edges.length,{},[...map.values()],diagramPaths(map).values()).map(p=>p.x+","+p.y).join(" ");
       ghost.append(svg("polyline",{points,fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5}));
     }
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
@@ -487,7 +500,7 @@ function draftKinds(){
 function draftRectangle(draft,label){
   const node={id:"",kind:draft.nodeKind,label,members:[]},dims=size(node,graph.type),map=rectangles();
   const origin=map.get(draft.from)??null,center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
-  const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+80))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,graph.direction,MAX_COORD);
+  const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+60))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,graph.direction,MAX_COORD);
   if(Math.abs(position.x)>MAX_COORD||Math.abs(position.y)>MAX_COORD)throw Error("配置できる空き領域がありません。");
   return {...position,...dims,node};
 }
@@ -597,10 +610,8 @@ function commitDraft(draft,label){
     if(origin){
       const edgeId="e"+g.edges.length;
       g.edges.push({id:edgeId,from:draft.from,to:id,op:draft.op,label:g.type==="sequence"?"message":""});
-      if(g.type!=="sequence"){
-        const fromPort=nearestPort(origin,{x:r.x+r.w/2,y:r.y+r.h/2}),toPort=nearestPort(r,{x:origin.x+origin.w/2,y:origin.y+origin.h/2});
-        state.routes[edgeId]={mode:"orthogonal",fromPort,toPort};
-      }
+      // Automatically created connectors choose their ports as the drawing changes.
+      // Explicit port attachments made by dragging remain fixed.
     }
     selection={kind:"node",id};
   });
@@ -639,7 +650,8 @@ function continueDrawing(branch=false){
   }
   if(!finishInline(true,true))return;
   if(!branch){from=selection?.kind==="node"?selection.id:null;}
-  startDraft(from);
+  const kind=pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
+  startDraft(from,kind);
 }
 /** @brief Position inline editing, Node Well and contextual actions without resizing the canvas. */
 function positionDrawingControls(){
@@ -671,7 +683,7 @@ function positionDrawingControls(){
   if(selection?.kind==="edge"){
     const edge=graph.edges.find(e=>e.id===selection.id);
     if(edge&&map.has(edge.from)&&map.has(edge.to)){
-      anchor=midpoint(route(map.get(edge.from),map.get(edge.to),graph.type==="sequence",graph.edges.indexOf(edge),state.routes[edge.id]??{}));
+      anchor=midpoint(diagramPaths(map).get(edge.id));
     }
   }
   panel.hidden=!!drag||!!pinch||!!inline||!anchor;
@@ -967,7 +979,7 @@ canvas.addEventListener("pointerdown",e=>{
     if(!relation)return;
     let points=[...(state.routes[id]?.points??[])],index=Number((bend??insert).dataset.index);
     if(insert){
-      if(!points.length){points=route(map.get(relation.from),map.get(relation.to),false,0,state.routes[id]??{}).slice(1,-1);}
+      if(!points.length){points=diagramPaths(map).get(id).slice(1,-1);}
       index=Math.min(index,points.length);points.splice(index,0,{x:snap(p.x),y:snap(p.y)});
     }
     if(!points[index])return;
