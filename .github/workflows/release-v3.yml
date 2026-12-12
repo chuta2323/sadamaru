@@ -1,0 +1,87 @@
+# @file release-v3.yml
+# @brief Publish the verified production v3.0.0 snapshot without changing main.
+name: Release v3.0.0
+on:
+  push:
+    branches:
+      - release/v3.0.0
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: sadamaru-release-v3.0.0
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/release/v3.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_COMMIT: 11a455bc4c9aec6ccb05436b5d9c1d8863f3d317
+      RELEASE_TAG: v3.0.0
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 11a455bc4c9aec6ccb05436b5d9c1d8863f3d317
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify production checks and release source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(cat VERSION)" = "3.0.0"
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq '.object.sha')" = "$RELEASE_COMMIT"
+          for run in 48907716167 48907713321; do
+            result="$(gh api "repos/$GH_REPO/actions/runs/$run")"
+            test "$(jq -r '.head_sha' <<<"$result")" = "$RELEASE_COMMIT"
+            test "$(jq -r '.conclusion' <<<"$result")" = success
+          done
+          for file in app.mjs model.mjs layout.mjs mermaid-preview.mjs sw.js; do
+            node --check "$file"
+          done
+          node --test test/model.test.mjs test/layout.test.mjs
+      - name: Package deployable files from the verified commit
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/sadamaru-v3.0.0.zip"
+          git archive --format=zip --output="$archive" HEAD .nojekyll LICENSE README.md VERSION index.html style.css app.mjs model.mjs layout.mjs mermaid-preview.mjs manifest.webmanifest sw.js preview.html icons next vendor
+          unzip -t "$archive"
+          unzip -Z1 "$archive"
+          for file in vendor/mermaid-11.16.1/mermaid.min.js vendor/mermaid-11.16.1/LICENSE vendor/mermaid-11.16.1/THIRD-PARTY-NOTICES.txt; do
+            cmp "$file" <(unzip -p "$archive" "$file")
+          done
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" 2>/dev/null)"; then
+            test "$(jq -r '.object.type' <<<"$ref")" = commit
+            test "$(jq -r '.object.sha' <<<"$ref")" = "$RELEASE_COMMIT"
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          totonou. v6.0.0の操作体系を参考に、キャンバス中心のUI/UXへ再構築した正式版です。常設サイドバーを廃止し、図形・接続線パレット、選択時の操作パネル、エクスポートメニューに操作を集約しました。従来のダークネイビーとオレンジの配色は維持しています。
+
+          図形の「＋」やEnterから連続して作図でき、追加・接続・入力をまとめて行えます。既存の4図種、自由配置、Mermaidとの双方向同期、JSON保存形式を維持し、スマートフォンではピンチズームや入力時の画面追従に対応しました。
+
+          Mermaid 11.16.1を同梱しており、初回の読み込みとキャッシュ完了後は公式プレビューもオフラインで利用できます。回帰テスト、Chromiumによるオフライン編集・操作テスト、GitHub Pagesへのデプロイが成功したコミットを公開しています。
+
+          自分のWebサーバーで使う場合は、配布用ZIPを解凍し、フォルダー構成を保って公開ディレクトリに配置してください。ビルドは不要です。PWAはHTTPSまたはlocalhostで利用できます。MIT Licenseおよび同梱ライブラリのライセンス・第三者通知を含みます。
+          NOTES
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/sadamaru-v3.0.0.zip" \
+            --target "$RELEASE_COMMIT" \
+            --title "sadamaru. v3.0.0" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --latest
+          gh release view "$RELEASE_TAG" --json tagName,name,url,assets,isDraft,isPrerelease,targetCommitish
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$RELEASE_COMMIT"
