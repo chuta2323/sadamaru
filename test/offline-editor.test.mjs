@@ -267,18 +267,27 @@ try{
   // Fit both horizontal and vertical graphs without cropping, including after resize.
   await page.locator("#mermaidMode").click();
   for(const direction of ["LR","TD"]){
-    const code="flowchart "+direction+"\n"+Array.from({length:20},(_,i)=>"F"+i+"[Fit"+i+"] --> F"+(i+1)+"[Fit"+(i+1)+"]").join("\n");
+    const code="flowchart "+direction+"\n"+Array.from({length:20},(_,i)=>"F"+i+"["+direction+"Fit"+i+"] --> F"+(i+1)+"["+direction+"Fit"+(i+1)+"]").join("\n");
     await source.fill(code);
     const svg=frame.locator("#diagram > svg");
-    await svg.getByText("Fit20",{exact:true}).first().waitFor({timeout:30000});
+    await svg.getByText(direction+"Fit20",{exact:true}).first().waitFor({timeout:30000});
+    const previewFrame=await (await page.locator("#official").elementHandle()).contentFrame();
     for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
       await page.setViewportSize(viewport);
-      const fit=()=>svg.evaluate(el=>{
-        const b=el.viewBox.baseVal,m=el.getScreenCTM(),p=el.parentElement.getBoundingClientRect();
-        const a=new DOMPoint(b.x,b.y).matrixTransform(m),z=new DOMPoint(b.x+b.width,b.y+b.height).matrixTransform(m);
-        return a.x>=p.left-1&&a.y>=p.top-1&&z.x<=p.right+1&&z.y<=p.bottom+1&&m.a>0&&Math.abs(m.a-m.d)<.001;
-      });
-      assert.equal(await fit(),true);
+      // ResizeObserver runs after layout; wait for the fitted geometry, not a fixed delay.
+      await previewFrame.waitForFunction(()=>{
+        const el=document.querySelector("#diagram > svg");
+        if(!el)return false;
+        const b=el.viewBox.baseVal,r=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
+        const scale=Math.min(p.width/b.width,p.height/b.height);
+        return b.width>0&&b.height>0&&p.width>0&&p.height>0&&r.width>0&&r.height>0&&
+          Math.abs(r.width-b.width*scale)<1.5&&Math.abs(r.height-b.height*scale)<1.5&&
+          r.left>=p.left-1&&r.top>=p.top-1&&r.right<=p.right+1&&r.bottom<=p.bottom+1&&
+          p.right<=innerWidth&&p.bottom<=innerHeight&&el.getAttribute("preserveAspectRatio")==="xMidYMid meet";
+      },null,{timeout:10000});
+      const iframeBox=await page.locator("#official").boundingBox();
+      const workspaceBox=await page.locator("#mermaidWorkspace").boundingBox();
+      assert.ok(iframeBox.height>100&&iframeBox.y+iframeBox.height<=workspaceBox.y+workspaceBox.height+1);
     }
   }
   await page.setViewportSize({width:1280,height:800});
