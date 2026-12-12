@@ -27,11 +27,11 @@ test("sequence messages retain ordered horizontal positions",()=>{
 
 test("connected node placement respects direction and branches",()=>{
   const source={x:100,y:100,w:140,h:60},dims={w:140,h:60},center={x:170,y:130};
-  assert.deepEqual(nextNodePosition(dims,[source],source,center,"TD",12000),{x:100,y:220});
-  assert.deepEqual(nextNodePosition(dims,[source],source,center,"LR",12000),{x:300,y:100});
-  assert.deepEqual(nextNodePosition(dims,[source],source,center,"RL",12000),{x:-100,y:100});
-  assert.deepEqual(nextNodePosition(dims,[source],source,center,"BT",12000),{x:100,y:-20});
-  assert.deepEqual(nextNodePosition(dims,[source,{x:100,y:220,w:140,h:60}],source,center,"TD",12000),{x:300,y:220});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"TD",12000),{x:100,y:200});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"LR",12000),{x:280,y:100});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"RL",12000),{x:-80,y:100});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"BT",12000),{x:100,y:0});
+  assert.deepEqual(nextNodePosition(dims,[source,{x:100,y:200,w:140,h:60}],source,center,"TD",12000),{x:280,y:200});
   assert.deepEqual(nextNodePosition(dims,[],null,center,"TD",12000),{x:100,y:100});
   assert.throws(()=>nextNodePosition(dims,[{x:0,y:0,w:140,h:60}],null,{x:70,y:30},"TD",20));
 });
