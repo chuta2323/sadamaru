@@ -39,6 +39,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 #canvas .port{opacity:0;pointer-events:all;cursor:crosshair}
 #canvas .node:hover .port,#canvas .node:focus-within .port,#canvas .node[data-active=true] .port{opacity:1}
 #canvas .resize-handle,#canvas .bend-handle{cursor:move}
+#canvas .endpoint-handle{cursor:crosshair;pointer-events:all}
 #inlineText{position:absolute;z-index:2;color-scheme:light;background:white;color:#222;border:1px solid var(--signal);border-radius:4px;box-shadow:0 0 0 1px var(--signal);padding:5px 6px;text-align:center;font-size:16px;max-width:100%}
 #invalidDrawing{padding:24px;color:#555;text-align:center;font-size:13px}
 #nodeWell{position:absolute;z-index:3;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:50%;background:white;color:#c85b0c;border:1.5px solid #f97316;font-size:22px;line-height:1;touch-action:manipulation}

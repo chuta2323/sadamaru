@@ -1,12 +1,12 @@
 /** @file offline-editor.test.mjs @brief Verify independent workspaces, offline official rendering and data preservation. */
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
-import {size,route,autoLayout} from "../layout.mjs";
+import {size,route,autoLayout,shareRoute} from "../layout.mjs";
 
 // Pure geometry regression checks run before the browser starts.
 const rect=(x,y,kind="process")=>({x,y,w:120,h:40,node:{kind}});
 const a=rect(0,0),b=rect(0,160),obstacle=rect(0,80);
-assert.deepEqual(size({kind:"process",label:"処理"},"flow"),{w:120,h:40});
+assert.deepEqual(size({kind:"process",label:"処理"},"flow"),{w:160,h:40});
 assert.deepEqual(size({kind:"decision",label:"判定"},"flow"),{w:160,h:80});
 assert.deepEqual(route(a,b,false,0),[{x:60,y:40},{x:60,y:160}]);
 const detour=route(a,b,false,0,{},[a,b,obstacle]);
@@ -17,8 +17,12 @@ const fixed=route(a,b,false,0,{fromPort:"s",toPort:"n"},[a,b,obstacle]);
 assert.deepEqual(fixed[0],{x:60,y:40});assert.deepEqual(fixed.at(-1),{x:60,y:160});
 const manual={x:200,y:100};assert.deepEqual(route(a,b,false,0,{fromPort:"s",toPort:"n",points:[manual]}),[{x:60,y:40},manual,{x:60,y:160}]);
 const loop=route(a,a,false,0,{fromPort:"e",toPort:"e"});assert.ok(new Set(loop.map(p=>p.y)).size>1&&new Set(loop.map(p=>p.x)).size>2);
-const layout=autoLayout({type:"flow",direction:"TD",nodes:[{id:"A",kind:"process",label:"A"},{id:"B",kind:"decision",label:"B"}],edges:[{from:"A",to:"B"}]});assert.equal(layout.get("A").x+60,layout.get("B").x+80);
+const layout=autoLayout({type:"flow",direction:"TD",nodes:[{id:"A",kind:"process",label:"A"},{id:"B",kind:"decision",label:"B"}],edges:[{from:"A",to:"B"}]});assert.equal(layout.get("A").x,layout.get("B").x);
+for(const kind of ["process","terminal","io"]){assert.deepEqual(size({kind,label:"短"},"flow"),{w:160,h:40});}
 
+const mergeSource=rect(220,0),trunk=route(a,b,false,0),baseline=route(mergeSource,b,false,0,{},[a,b,mergeSource]);
+const joined=shareRoute(mergeSource,b,{},[a,b,mergeSource],trunk,[],baseline);
+assert.ok(joined);assert.deepEqual(joined.at(-1),trunk.at(-1));
 const browser=await chromium.launch({headless:true});
 try{
   const context=await browser.newContext({serviceWorkers:"allow",viewport:{width:1280,height:800}});
@@ -44,12 +48,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.1.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.2.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.1.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.2.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.1.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.2.0")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});

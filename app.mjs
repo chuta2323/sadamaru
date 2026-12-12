@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.1.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=3.1.0";
-import {createPreview} from "./mermaid-preview.mjs?v=3.1.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.2.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute} from "./layout.mjs?v=3.2.0";
+import {createPreview} from "./mermaid-preview.mjs?v=3.2.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -202,7 +202,24 @@ function diagramPaths(map){
   for(const [i,e] of graph.edges.entries()){
     const a=map.get(e.from),b=map.get(e.to);
     if(!a||!b)continue;
-    paths.set(e.id,route(a,b,sequence,i,state.routes[e.id]??{},obstacles,paths.values()));
+    const geometry=state.routes[e.id]??{};
+    let points=route(a,b,sequence,i,geometry,obstacles,paths.values());
+    if(graph.type==="flow"&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
+      const split=graph.edges.filter(edge=>edge.from===e.from).length>=3;
+      for(const previous of graph.edges.slice(0,i)){
+        const trunk=paths.get(previous.id),saved=state.routes[previous.id]??{};
+        if(!trunk||previous.label||previous.op!==e.op||previous.from===previous.to||saved.mode==="straight"||saved.points?.length)continue;
+        const merge=previous.to===e.to&&previous.from!==e.from,branch=split&&previous.from===e.from&&previous.to!==e.to;
+        if(!merge&&!branch)continue;
+        const independent=[...paths].filter(([id])=>id!==previous.id).map(([,path])=>path);
+        const joined=merge?shareRoute(a,b,geometry,obstacles,trunk,independent,points):
+          shareRoute(b,a,{fromPort:geometry.toPort,toPort:geometry.fromPort},obstacles,[...trunk].reverse(),independent,[...points].reverse())?.reverse();
+        if(joined){
+          points=joined;break;
+        }
+      }
+    }
+    paths.set(e.id,points);
   }
   return paths;
 }
@@ -232,6 +249,11 @@ function draw(parent,interactive){
         if(Math.hypot(points[j].x-points[j-1].x,points[j].y-points[j-1].y)<24)continue;
         const p={x:(points[j].x+points[j-1].x)/2,y:(points[j].y+points[j-1].y)/2};
         handles.push(svg("circle",{cx:p.x,cy:p.y,r:4,fill:"white",stroke:"#f97316",class:"bend-handle","data-insert-bend":e.id,"data-index":j-1}));
+      }
+    }
+    if(chosen){
+      for(const [side,p] of [["from",points[0]],["to",points.at(-1)]]){
+        handles.push(svg("circle",{cx:p.x,cy:p.y,r:7,fill:"white",stroke:"#f97316","stroke-width":2,class:"endpoint-handle","data-reconnect":e.id,"data-side":side}));
       }
     }
     if(e.label){
@@ -268,8 +290,8 @@ function render(){
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
   }
   viewport();
-  if(drag?.kind==="connect"&&drag.end){
-    const r=rectangles().get(drag.id),p=r&&ports(r)[drag.port];
+  if((drag?.kind==="connect"||drag?.kind==="reconnect")&&drag.end){
+    const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
     if(p){canvas.append(svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"}));}
   }
 }
@@ -379,6 +401,34 @@ function connect(from,to,fromPort,toPort){
   if(graph.type==="state"&&(from==="__end"||to==="__start")){status("status","開始へ入る線・終了から出る線は追加できません。",true);return;}
   edit(g=>{const id="e"+g.edges.length;g.edges.push({id,from,to,op:edgeOp,label:g.type==="sequence"?"message":""});if(g.type!=="sequence"){state.routes[id]={mode:"orthogonal",fromPort,toPort};}selection={kind:"edge",id};});
   controls();
+}
+/** @brief Retarget a relation while keeping its label and line type.
+ * @param [in] id Relation ID.
+ * @param [in] side Endpoint being moved.
+ * @param [in] hit New node and port.
+ */
+function reconnect(id,side,hit){
+  const edge=graph.edges.find(e=>e.id===id);
+  if(!edge||!hit)return;
+  const key=side==="from"?"fromPort":"toPort";
+  if(edge[side]===hit.id&&(graph.type==="sequence"||state.routes[id]?.[key]===hit.port)){
+    render();return;
+  }
+  const from=side==="from"?hit.id:edge.from,to=side==="to"?hit.id:edge.to;
+  if(graph.type==="state"&&(from==="__end"||to==="__start")){
+    render();return;
+  }
+  edit(g=>{
+    const relation=g.edges.find(e=>e.id===id);
+    relation.from=from;relation.to=to;
+    if(g.type==="state"){
+      g.nodes=g.nodes.filter(n=>!["start","end"].includes(n.kind)||g.edges.some(e=>e.from===n.id||e.to===n.id));
+    }
+    if(g.type!=="sequence"){
+      setRoute(id,{[key]:hit.port,points:[]});
+    }
+    selection={kind:"edge",id};
+  });
 }
 /** @brief Convert a screen pointer to SVG coordinates.
  * @param [in] event Pointer event.
@@ -901,6 +951,11 @@ function hitPort(p){
     const port=nearestPort(r,p),q=ports(r)[port];
     if(Math.hypot(p.x-q.x,p.y-q.y)<=12/view.scale||(p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h))return {id,port};
   }
+  if(graph.type==="sequence"){
+    for(const [id,r] of rectangles()){
+      if(Math.abs(p.x-r.x-r.w/2)<=12/view.scale&&p.y>=r.y&&p.y<=Math.max(220,190+graph.edges.length*60))return {id,port:"s"};
+    }
+  }
   return null;
 }
 /** @brief Update a connector's geometry.
@@ -1002,11 +1057,16 @@ canvas.addEventListener("pointerdown",e=>{
   const matrix=canvas.getScreenCTM().inverse(),p=point(e,matrix);
   const port=target.closest("[data-port]"),node=target.closest("[data-node]")?.dataset.node,edge=target.closest("[data-edge]")?.dataset.edge,label=target.closest("[data-label]")?.dataset.label;
   const resize=target.closest("[data-resize]")?.dataset.resize,bend=target.closest("[data-bend]"),insert=target.closest("[data-insert-bend]");
+  const endpoint=target.closest("[data-reconnect]");
   const before=snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
   if(bend&&e.altKey){
     const id=bend.dataset.bend,points=[...(state.routes[id]?.points??[])];points.splice(Number(bend.dataset.index),1);setRoute(id,{points});remember(before);render();persist();return;
   }
-  if(port){
+  if(endpoint){
+    const id=endpoint.dataset.reconnect,side=endpoint.dataset.side,points=diagramPaths(rectangles()).get(id);
+    if(!points)return;
+    drag={...common,kind:"reconnect",id,side,anchor:side==="from"?points.at(-1):points[0],end:p};
+  }else if(port){
     drag={...common,kind:"connect",id:port.dataset.port,port:port.dataset.portId,end:p};
   }else if(resize&&node){
     const origin=rectangles().get(node);if(!origin)return;
@@ -1041,8 +1101,10 @@ canvas.addEventListener("pointermove",e=>{
   if(drag.kind==="pan"){
     view.x=drag.view.x-(e.clientX-drag.clientX)/view.scale;view.y=drag.view.y-(e.clientY-drag.clientY)/view.scale;viewport();return;
   }
-  if(drag.kind==="connect"){
-    const hit=hitPort(p);drag.end=hit?ports(rectangles().get(hit.id))[hit.port]:p;render();return;
+  if(drag.kind==="connect"||drag.kind==="reconnect"){
+    const hit=hitPort(p),r=hit&&rectangles().get(hit.id);
+    drag.end=r?(graph.type==="sequence"&&drag.kind==="reconnect"?{x:r.x+r.w/2,y:drag.start.y}:ports(r)[hit.port]):p;
+    render();return;
   }
   if(drag.kind==="node"){
     state.positions[drag.id]={...state.positions[drag.id],x:clamp(snap(drag.origin.x+dx)),y:graph.type==="sequence"?40:clamp(snap(drag.origin.y+dy))};
@@ -1062,6 +1124,9 @@ canvas.addEventListener("pointerup",e=>{
   const d=drag;drag=null;
   if(d.kind==="connect"){
     const hit=graph&&hitPort(point(e));if(d.moved&&hit){connect(d.id,hit.id,d.port,hit.port);}else{render();}
+  }else if(d.kind==="reconnect"){
+    const hit=graph&&hitPort(point(e));
+    if(d.moved&&hit){reconnect(d.id,d.side,hit);}else{render();}
   }else if(d.kind==="pan"){lastTap=null;controls();}
   else if(d.moved){lastTap=null;remember(d.before);persist();controls();}
   else if(d.kind==="node"||d.kind==="label"){

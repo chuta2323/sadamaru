@@ -32,7 +32,7 @@ export function size(node,type){
     const w=Math.min(4000,Math.ceil(Math.max(160,text*1.6+32)/80)*80);
     return {w,h:w/2};
   }
-  return {w:compactSize(Math.max(120,text+(node.kind==="io"?48:24))),h:type==="sequence"?60:40};
+  return {w:compactSize(Math.max(type==="flow"?160:120,text+(node.kind==="io"?48:24))),h:type==="sequence"?60:40};
 }
 /** @brief Compute deterministic initial positions, respecting direction and sequence order.
  * @param [in] graph Graph model.
@@ -388,6 +388,47 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
     consider(pair,[p,q,r,f]);
   }
   return best??[pairs[0].start,pairs[0].first,{x:pairs[0].first.x,y:pairs[0].last.y},pairs[0].last,pairs[0].end];
+}
+/** @brief Join a compatible incoming route at a right-angle junction.
+ * @param [in] a Source rectangle.
+ * @param [in] b Destination rectangle.
+ * @param [in] geometry Explicit endpoint preferences.
+ * @param [in] obstacles Node rectangles.
+ * @param [in] trunk Existing path ending at the same node.
+ * @param [in] independent Other paths.
+ * @param [in] baseline Independent route.
+ * @return Joined path or null.
+ */
+export function shareRoute(a,b,geometry,obstacles,trunk,independent,baseline){
+  if(a===b||geometry.mode==="straight"||geometry.points?.length||trunk.length<2)return null;
+  const end=trunk.at(-1),before=trunk.at(-2);
+  if(Math.abs(end.x-before.x)+Math.abs(end.y-before.y)<32||(end.x!==before.x&&end.y!==before.y))return null;
+  const target=geometry.toPort&&ports(b)[geometry.toPort];
+  if(target&&(target.x!==end.x||target.y!==end.y))return null;
+  const junction={x:(end.x+before.x)/2,y:(end.y+before.y)/2};
+  const starts=geometry.fromPort&&ports(a)[geometry.fromPort]?[ports(a)[geometry.fromPort]]:sidePorts(a);
+  const others=obstacles.filter(r=>r!==a&&r!==b),existing=Array.from(independent).flatMap(segments),trunkLines=segments(trunk);
+  const baseLines=segments(baseline),baseLength=baseLines.reduce((sum,s)=>sum+s.right-s.left+s.bottom-s.top,0);
+  let best=null,bestCost=null;
+  for(const start of starts){
+    const first=escapePort(a,start);
+    for(const middle of [[first,{x:first.x,y:junction.y},junction],[first,{x:junction.x,y:first.y},junction]]){
+      const prefix=simplify([start,...middle]),lines=segments(prefix);
+      if(!lines.length||segments(middle).some(s=>penetrates(s,a)||penetrates(s,b)))continue;
+      if(lines.some(s=>others.some(r=>penetrates(s,r,EDGE_SPACING))))continue;
+      if(lines.some(s=>conflicts(s,trunkLines).parallel||conflicts(s,trunkLines).crossings))continue;
+      if(lines.at(-1).vertical===(end.x===before.x))continue;
+      if(lines.some(s=>conflicts(s,existing).parallel||conflicts(s,existing).crossings))continue;
+      const points=simplify([...prefix,end]),full=segments(points);
+      const length=full.reduce((sum,s)=>sum+s.right-s.left+s.bottom-s.top,0);
+      if(full.length>baseLines.length+1||length>baseLength+40)continue;
+      const cost=[full.length,length];
+      if(cheaper(cost,bestCost)){
+        best=points;bestCost=cost;
+      }
+    }
+  }
+  return best;
 }
 /** @brief Locate the midpoint along a connector.
  * @param [in] points Polyline.
