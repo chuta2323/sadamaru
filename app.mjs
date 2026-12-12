@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.0.1";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=3.0.1";
-import {createPreview} from "./mermaid-preview.mjs?v=3.0.1";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.1.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=3.1.0";
+import {createPreview} from "./mermaid-preview.mjs?v=3.1.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
