@@ -391,7 +391,8 @@ try{
   await input.fill("Fourth");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/participant N2 as Fourth/);
   assert.equal(await page.locator("#canvas [data-node]").count(),4);
-  assert.equal(await page.locator("#canvas [data-edge]").count(),3);
+  assert.equal(await page.locator("#canvas .edge[data-edge]").count(),3);
+  assert.equal((await source.inputValue()).split("\n").filter(line=>/->>|-\)|--\)/.test(line)).length,3);
   // Fit both horizontal and vertical graphs without cropping, including after resize.
   await page.locator("#mermaidMode").click();
   for(const direction of ["LR","TD"]){
