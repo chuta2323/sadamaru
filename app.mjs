@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.0";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.1";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.1";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.1";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -237,7 +237,7 @@ function draw(parent,interactive){
   if(sequence){
     for(const r of map.values()){content.append(svg("line",{x1:r.x+r.w/2,x2:r.x+r.w/2,y1:r.y+r.h,y2:Math.max(220,190+graph.edges.length*60),stroke:"#777","stroke-dasharray":"6 4"}));}
   }
-  const labels=[],handles=[],paths=diagramPaths(map);
+  const labels=[],handles=[],endpoints=[],paths=diagramPaths(map);
   graph.edges.forEach((e,i)=>{
     const a=map.get(e.from),b=map.get(e.to);if(!a||!b)return;
     const geometry=state.routes[e.id]??{},points=paths.get(e.id),coords=points.map(p=>p.x+","+p.y).join(" "),chosen=interactive&&selection?.kind==="edge"&&selection.id===e.id;
@@ -256,17 +256,36 @@ function draw(parent,interactive){
     }
     if(chosen){
       for(const [side,p] of [["from",points[0]],["to",points.at(-1)]]){
-        handles.push(svg("circle",{cx:p.x,cy:p.y,r:7,fill:"white",stroke:"#f97316","stroke-width":2,class:"endpoint-handle","data-reconnect":e.id,"data-side":side}));
+        endpoints.push(svg("circle",{cx:p.x,cy:p.y,r:7,fill:"white",stroke:"#f97316","stroke-width":2,class:"endpoint-handle","data-reconnect":e.id,"data-side":side}));
       }
     }
     if(e.label){
       const p=midpoint(points),offset=Object.hasOwn(state.labels,e.id)?state.labels[e.id]:{x:0,y:0};
-      const text=svg("text",{x:p.x+offset.x,y:p.y-9+offset.y,fill:"#252525","font-size":13,"text-anchor":"middle","font-family":"system-ui,sans-serif",stroke:"white","stroke-width":4,"paint-order":"stroke",...(interactive?{"data-edge":e.id,"data-label":e.id,class:"edge-label"}:{})},e.label);
-      labels.push(text);
+      const text=svg("text",{x:p.x+offset.x,y:p.y-9+offset.y,fill:"#252525","font-size":13,"text-anchor":"middle","font-family":"system-ui,sans-serif",stroke:"white","stroke-width":4,"paint-order":"stroke"},e.label);
+      if(interactive){
+        const label=svg("g",{"data-edge":e.id,"data-label":e.id,class:"edge-label"});
+        label.append(text);labels.push(label);
+      }else{
+        labels.push(text);
+      }
     }
   });
   for(const r of map.values()){content.append(nodeGraphic(r,interactive));}
-  content.append(...labels,...handles);parent.append(content);return content;
+  // Labels take precedence over bend handles, while endpoint handles remain independently accessible.
+  content.append(...handles,...labels,...endpoints);parent.append(content);
+  if(interactive){
+    for(const label of labels){
+      const bounds=label.firstElementChild.getBBox();
+      label.prepend(svg("rect",{x:bounds.x-3,y:bounds.y-2,width:bounds.width+6,height:bounds.height+4,fill:"transparent",class:"label-hit"}));
+      if(selection?.kind==="edge"&&selection.id===label.dataset.edge){
+        const x=bounds.x-16,y=bounds.y+bounds.height/2;
+        const grip=svg("g",{"data-label-move":label.dataset.edge,class:"label-move-handle"});
+        grip.append(svg("title",{},"ラベルを移動"),svg("rect",{x:x-10,y:y-10,width:20,height:20,rx:4,fill:"white",stroke:"#f97316","stroke-width":1.5}),svg("path",{d:"M"+(x-7)+" "+y+"h14 M"+x+" "+(y-7)+"v14 M"+(x-4)+" "+(y-3)+"l-3 3 3 3 M"+(x+4)+" "+(y-3)+"l3 3 -3 3 M"+(x-3)+" "+(y-4)+"l3 -3 3 3 M"+(x-3)+" "+(y+4)+"l3 3 3 -3",fill:"none",stroke:"#f97316","stroke-width":1.2,"stroke-linecap":"round","stroke-linejoin":"round","pointer-events":"none"}));
+        label.append(grip);
+      }
+    }
+  }
+  return content;
 }
 /** @brief Update the independent viewport and grid. */
 function viewport(){
@@ -979,7 +998,7 @@ function startInline(kind,id){
     positionDrawingControls();input.focus({preventScroll:true});return;
   }
   if(!el){openProperties();return;}
-  const b=(kind==="node"?el.querySelector("text")??el:el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
+  const b=(el.querySelector("text")??el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
   input.hidden=false;input.placeholder="";input.value=item.label;input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
   input.style.left=Math.max(0,Math.min(surface.clientWidth-input.offsetWidth,b.left-s.left+(b.width-input.offsetWidth)/2))+"px";
   input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id};input.focus({preventScroll:true});input.select();positionDrawingControls();

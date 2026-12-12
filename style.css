@@ -35,7 +35,8 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 #canvas:focus{outline:none}
 #canvas .node{cursor:move;user-select:none}
 #canvas .edge{cursor:pointer}
-#canvas .edge-label{cursor:move;pointer-events:all}
+#canvas .edge-label,#canvas .label-move-handle{cursor:move;pointer-events:all}
+#canvas .label-hit{pointer-events:all}
 #canvas .port{opacity:0;pointer-events:all;cursor:crosshair}
 #canvas .node:hover .port,#canvas .node:focus-within .port,#canvas .node[data-active=true] .port{opacity:1}
 #canvas .resize-handle,#canvas .bend-handle{cursor:move}

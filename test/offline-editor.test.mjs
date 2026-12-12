@@ -52,12 +52,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.1")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.1"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.1")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -295,11 +295,34 @@ try{
   assert.equal(await input.evaluate(el=>document.activeElement===el),true);
   await input.press("Control+Enter");
   assert.match(await source.inputValue(),/A\{"編集中"\}/);
+  // Move an edge label independently of its route using both text and the dedicated grip.
+  await page.locator("#mermaidMode").click();
+  await source.fill('flowchart TD\n LabelA["元"] -->|Yes| LabelB["先"]');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  const movableLabel=page.locator('#canvas [data-label="e0"]');
+  await movableLabel.locator("text").click();
+  const grip=page.locator('#canvas [data-label-move="e0"]');
+  await grip.waitFor({state:"visible"});
+  const beforeLabel=await readState(),gripBox=await grip.boundingBox();
+  await page.mouse.move(gripBox.x+gripBox.width/2,gripBox.y+gripBox.height/2);
+  await page.mouse.down();await page.mouse.move(gripBox.x+gripBox.width/2+50,gripBox.y+gripBox.height/2-30,{steps:8});await page.mouse.up();
+  const movedLabel=await readState();
+  assert.deepEqual(movedLabel.labels.e0,{x:50,y:-30});
+  assert.deepEqual(movedLabel.routes,beforeLabel.routes);assert.equal(movedLabel.source,beforeLabel.source);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),beforeLabel);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),movedLabel);
+  await page.reload();assert.deepEqual(await readState(),movedLabel);
+  const labelBox=await movableLabel.locator("text").boundingBox();
+  await page.mouse.move(labelBox.x+labelBox.width/2,labelBox.y+labelBox.height/2);
+  await page.mouse.down();await page.mouse.move(labelBox.x+labelBox.width/2+20,labelBox.y+labelBox.height/2+10,{steps:6});await page.mouse.up();
+  const movedAgain=await readState();
+  assert.deepEqual(movedAgain.labels.e0,{x:70,y:-20});
+  assert.deepEqual(movedAgain.routes,beforeLabel.routes);
   // Retarget an existing relation without losing its type, label or undo history.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n A["元"]\n B["旧先"]\n C["新先"]\n A -.->|条件| B');
   await page.locator("#diagramMode").click();await page.locator("#zoom").click();
-  await page.locator('#canvas [data-label="e0"]').click();
+  await page.locator('#canvas [data-label="e0"] text').click();
   const endpoint=page.locator('#canvas [data-reconnect="e0"][data-side="to"]');
   const endpointBox=await endpoint.boundingBox(),targetBox=await page.locator('#canvas [data-node="C"] [data-port-id="n"]').boundingBox();
   const beforeReconnect=await readState();
