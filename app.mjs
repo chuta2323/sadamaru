@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.1";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.1";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.1";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.2";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.2";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.2";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -12,6 +12,7 @@ let undo=[],redo=[],timer=null,storageBlocked=false,copying=false,lastSaved="",l
 let view={x:0,y:0,scale:1},inline=null,mode="diagram",lastValidGraph=null,edgeOp="-->";
 const touches=new Map();
 let pinch=null;
+let rectangleCache=null,pathCache=null,dragFrame=0,dragPreview=null;
 const official=createPreview($("official"),$("previewStatus"));
 /** @brief Safely create an SVG element.
  * @param [in] tag Element name.
@@ -97,12 +98,16 @@ function restore(from,to){
  * @return Map of node geometry.
  */
 function rectangles(){
-  const layout=autoLayout(graph),map=new Map();
+  const key=JSON.stringify(state.positions);
+  if(rectangleCache?.graph===graph&&rectangleCache.key===key)return rectangleCache.map;
+  // The automatic layout depends only on the immutable parsed graph.
+  const layout=rectangleCache?.graph===graph?rectangleCache.layout:autoLayout(graph),map=new Map();
   for(const n of graph.nodes){
     const p=Object.hasOwn(state.positions,n.id)?state.positions[n.id]:layout.get(n.id);
     const natural=size(n,graph.type),fixed=["start","end"].includes(n.kind);
     map.set(n.id,{...p,w:fixed?natural.w:Math.max(natural.w,p.w??0),h:fixed||graph.type==="sequence"?natural.h:Math.max(natural.h,p.h??0),node:n,y:graph.type==="sequence"?40:p.y});
   }
+  rectangleCache={graph,key,layout,map};
   return map;
 }
 /** @brief Draw a label using SVG text, not HTML.
@@ -201,15 +206,25 @@ function nodeGraphic(r,interactive){
  * @return Map of edge IDs to polylines.
  */
 function diagramPaths(map){
+  const key=JSON.stringify(state.routes);
+  if(pathCache?.map===map&&pathCache.key===key)return pathCache.paths;
   const paths=new Map(),obstacles=[...map.values()],sequence=graph.type==="sequence";
+  const counts=new Map(),incoming=new Map(),outgoing=new Map();
+  if(graph.type==="flow"){
+    for(const e of graph.edges){
+      counts.set(e.from,(counts.get(e.from)??0)+1);
+    }
+  }
   for(const [i,e] of graph.edges.entries()){
     const a=map.get(e.from),b=map.get(e.to);
     if(!a||!b)continue;
     const geometry=state.routes[e.id]??{};
     let points=route(a,b,sequence,i,geometry,obstacles,paths.values());
     if(graph.type==="flow"&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
-      const split=graph.edges.filter(edge=>edge.from===e.from).length>=3;
-      for(const previous of graph.edges.slice(0,i)){
+      const split=(counts.get(e.from)??0)>=3;
+      const candidates=[...new Set([...(incoming.get(e.to)??[]),...(split?outgoing.get(e.from)??[]:[])])].sort((a,b)=>a-b);
+      for(const index of candidates){
+        const previous=graph.edges[index];
         const trunk=paths.get(previous.id),saved=state.routes[previous.id]??{};
         if(!trunk||previous.label||previous.op!==e.op||previous.from===previous.to||saved.mode==="straight"||saved.points?.length)continue;
         const merge=previous.to===e.to&&previous.from!==e.from,branch=split&&previous.from===e.from&&previous.to!==e.to;
@@ -223,7 +238,13 @@ function diagramPaths(map){
       }
     }
     paths.set(e.id,points);
+    if(graph.type==="flow"&&!e.label&&e.from!==e.to&&geometry.mode!=="straight"&&!geometry.points?.length){
+      if(!incoming.has(e.to)){incoming.set(e.to,[]);}
+      if(!outgoing.has(e.from)){outgoing.set(e.from,[]);}
+      incoming.get(e.to).push(i);outgoing.get(e.from).push(i);
+    }
   }
+  pathCache={map,key,paths};
   return paths;
 }
 /** @brief Render diagram content and optionally interaction affordances.
@@ -274,8 +295,12 @@ function draw(parent,interactive){
   // Labels take precedence over bend handles, while endpoint handles remain independently accessible.
   content.append(...handles,...labels,...endpoints);parent.append(content);
   if(interactive){
-    for(const label of labels){
-      const bounds=label.firstElementChild.getBBox();
+    // Batch SVG measurements before DOM writes to avoid repeated layout flushes.
+    const measured=labels.map(label=>label.firstElementChild.getBBox()),occupied=[];
+    for(const [index,label] of labels.entries()){
+      const bounds=measured[index];
+      const selected=selection?.kind==="edge"&&selection.id===label.dataset.edge;
+      occupied.push({x:bounds.x-(selected?26:3),y:Math.min(bounds.y-2,selected?bounds.y+bounds.height/2-10:bounds.y-2),width:bounds.width+(selected?29:6),height:Math.max(bounds.height+4,selected?20:0)});
       label.prepend(svg("rect",{x:bounds.x-3,y:bounds.y-2,width:bounds.width+6,height:bounds.height+4,fill:"transparent",class:"label-hit"}));
       if(selection?.kind==="edge"&&selection.id===label.dataset.edge){
         const x=bounds.x-16,y=bounds.y+bounds.height/2;
@@ -285,7 +310,6 @@ function draw(parent,interactive){
       }
     }
     // Keep endpoint controls usable even when a short edge's label overlaps its endpoint.
-    const occupied=labels.map(label=>label.getBBox());
     for(const handle of endpoints){
       const x=Number(handle.getAttribute("cx")),y=Number(handle.getAttribute("cy")),margin=9;
       const overlaps=(px,py)=>occupied.some(b=>px>b.x-margin&&px<b.x+b.width+margin&&py>b.y-margin&&py<b.y+b.height+margin);
@@ -318,6 +342,8 @@ function viewport(){
 }
 /** @brief Redraw the diagram without changing its viewport. */
 function render(){
+  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
+  dragPreview=null;
   if(!graph||mode!=="diagram"){positionDrawingControls();return;}
   draw(canvas,true);
   if(inline?.kind==="message"){
@@ -338,8 +364,27 @@ function render(){
   viewport();
   if((drag?.kind==="connect"||drag?.kind==="reconnect")&&drag.end){
     const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
-    if(p){canvas.append(svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"}));}
+    if(p){
+      dragPreview=svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"});
+      canvas.append(dragPreview);
+    }
   }
+}
+/** @brief Coalesce pointer-driven updates into one paint per animation frame. */
+function scheduleDragPaint(){
+  if(dragFrame)return;
+  dragFrame=requestAnimationFrame(()=>{
+    dragFrame=0;
+    if(!drag)return;
+    if(drag.kind==="pan"){
+      viewport();
+    }else if(dragPreview&&(drag.kind==="connect"||drag.kind==="reconnect")){
+      const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
+      if(p){dragPreview.setAttribute("points",p.x+","+p.y+" "+drag.end.x+","+drag.end.y);}
+    }else{
+      render();
+    }
+  });
 }
 /** @brief Zoom around a local viewport coordinate.
  * @param [in] scale Requested zoom.
@@ -863,7 +908,8 @@ function continueDrawing(branch=false){
 function positionDrawingControls(){
   const input=$("inlineText"),well=$("nodeWell"),panel=$("contextPanel");
   if(mode!=="diagram"||!graph){well.hidden=true;panel.hidden=true;return;}
-  const draft=inline?.kind==="draft"?inline:null,map=rectangles();
+  const draft=inline?.kind==="draft"?inline:null;
+  const map=selection?.kind==="node"||inline?rectangles():null;
   const rect=draft?.rect??(selection?.kind==="node"?map.get(selection.id):null);
   const sw=surface.clientWidth,sh=surface.clientHeight;
   if(inline?.kind==="draft"||inline?.kind==="node"){
@@ -1238,36 +1284,45 @@ canvas.addEventListener("pointermove",e=>{
   if(!drag.moved&&Math.hypot(dx,dy)*view.scale<4)return;
   drag.moved=true;
   if(drag.kind==="pan"){
-    view.x=drag.view.x-(e.clientX-drag.clientX)/view.scale;view.y=drag.view.y-(e.clientY-drag.clientY)/view.scale;viewport();return;
+    view.x=drag.view.x-(e.clientX-drag.clientX)/view.scale;view.y=drag.view.y-(e.clientY-drag.clientY)/view.scale;scheduleDragPaint();return;
   }
   if(drag.kind==="connect"||drag.kind==="reconnect"){
     const hit=hitPort(p),r=hit&&rectangles().get(hit.id);
     drag.end=r?(graph.type==="sequence"&&drag.kind==="reconnect"?{x:r.x+r.w/2,y:drag.start.y}:ports(r)[hit.port]):p;
-    render();return;
+    scheduleDragPaint();return;
   }
   if(drag.kind==="node"){
-    state.positions[drag.id]={...state.positions[drag.id],x:clamp(snap(drag.origin.x+dx)),y:graph.type==="sequence"?40:clamp(snap(drag.origin.y+dy))};
+    const x=clamp(snap(drag.origin.x+dx)),y=graph.type==="sequence"?40:clamp(snap(drag.origin.y+dy));
+    const previous=state.positions[drag.id]??drag.origin;
+    if(previous.x===x&&previous.y===y)return;
+    state.positions[drag.id]={...state.positions[drag.id],x,y};
   }else if(drag.kind==="resize"){
     const r=drag.origin,min=size(r.node,graph.type),left=drag.corner.includes("w"),top=drag.corner.includes("n");
     const w=Math.min(4000,Math.max(min.w,snap(r.w+(left?-dx:dx)))),h=Math.min(4000,Math.max(min.h,snap(r.h+(top?-dy:dy))));
-    state.positions[drag.id]={x:clamp(left?r.x+r.w-w:r.x),y:clamp(top?r.y+r.h-h:r.y),w,h};
+    const x=clamp(left?r.x+r.w-w:r.x),y=clamp(top?r.y+r.h-h:r.y),previous=state.positions[drag.id]??r;
+    if(previous.x===x&&previous.y===y&&previous.w===w&&previous.h===h)return;
+    state.positions[drag.id]={x,y,w,h};
   }else if(drag.kind==="bend"){
-    const points=drag.points.map((q,i)=>i===drag.index?{x:clamp(snap(drag.origin.x+dx)),y:clamp(snap(drag.origin.y+dy))}:q);setRoute(drag.id,{points});
+    const x=clamp(snap(drag.origin.x+dx)),y=clamp(snap(drag.origin.y+dy)),previous=state.routes[drag.id]?.points?.[drag.index];
+    if(previous?.x===x&&previous?.y===y)return;
+    const points=drag.points.map((q,i)=>i===drag.index?{x,y}:q);setRoute(drag.id,{points});
   }else{
     state.labels[drag.id]={x:clamp(drag.origin.x+dx),y:clamp(drag.origin.y+dy)};
   }
-  render();
+  scheduleDragPaint();
 });
 canvas.addEventListener("pointerup",e=>{
   if(endPinch(e)||!drag||drag.pointer!==e.pointerId)return;
+  // Apply the last queued visual update before releasing the pointer.
+  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
   const d=drag;drag=null;
   if(d.kind==="connect"){
     const hit=graph&&hitPort(point(e));if(d.moved&&hit){connect(d.id,hit.id,d.port,hit.port);}else{render();}
   }else if(d.kind==="reconnect"){
     const hit=graph&&hitPort(point(e));
     if(d.moved&&hit){reconnect(d.id,d.side,hit);}else{render();}
-  }else if(d.kind==="pan"){lastTap=null;controls();}
-  else if(d.moved){lastTap=null;remember(d.before);persist();controls();}
+  }else if(d.kind==="pan"){lastTap=null;viewport();controls();}
+  else if(d.moved){lastTap=null;render();remember(d.before);persist();controls();}
   else if(d.kind==="node"||d.kind==="label"){
     const now=performance.now();
     if(lastTap?.id===d.id&&lastTap.kind===d.kind&&now-lastTap.time<420){lastTap=null;startInline(d.kind==="node"?"node":"edge",d.id);}
@@ -1278,6 +1333,7 @@ canvas.addEventListener("pointerup",e=>{
 for(const type of ["pointercancel","lostpointercapture"]){canvas.addEventListener(type,e=>{
   if(endPinch(e)||drag?.pointer!==e.pointerId)return;
   const d=drag;drag=null;lastTap=null;
+  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
   if(d.kind==="pan"){view=d.view;render();}
   else if(d.before){state=project(JSON.parse(d.before));rebuild();}
 });}

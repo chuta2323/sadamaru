@@ -1,5 +1,5 @@
 /** @file mermaid-preview.mjs @brief Load the bundled renderer on demand inside an isolated iframe. */
-const PREVIEW_URL="./preview.html?v=3.3.1";
+const PREVIEW_URL="./preview.html?v=3.3.2";
 const BUNDLE_URL="./vendor/mermaid-11.16.1/mermaid.min.js";
 const LOAD_TIMEOUT=20000;
 
@@ -9,17 +9,19 @@ const LOAD_TIMEOUT=20000;
  * @return Controller with render(source).
  */
 export function createPreview(frame,status){
-  let source="",bundle=null,ready=false,loading=false,timeout=null;
+  let source="",sent=null,bundle=null,ready=false,loading=false,timeout=null;
   /** @brief Display a load error and allow retry on the next render request.
    * @param [in] message Error message.
    */
   function fail(message){
-    clearTimeout(timeout);timeout=null;bundle=null;loading=false;ready=false;
+    clearTimeout(timeout);timeout=null;bundle=null;loading=false;ready=false;sent=null;
     frame.removeAttribute("srcdoc");status.textContent=message;status.classList.add("error");
   }
   /** @brief Send the latest source to the initialized renderer. */
   function send(){
-    if(ready){frame.contentWindow.postMessage({kind:"render",source},"*");}
+    if(ready&&sent!==source){
+      frame.contentWindow.postMessage({kind:"render",source},"*");sent=source;
+    }
   }
   /** @brief Fetch the cached shell and renderer from the controlled parent page. */
   async function load(){

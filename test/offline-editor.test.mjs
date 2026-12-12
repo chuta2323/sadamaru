@@ -52,12 +52,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.1")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.2")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.1"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.2"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.1")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.2")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -318,6 +318,20 @@ try{
   const movedAgain=await readState();
   assert.deepEqual(movedAgain.labels.e0,{x:70,y:-20});
   assert.deepEqual(movedAgain.routes,beforeLabel.routes);
+  // Pointer-only connector previews should preserve the rendered SVG and its routes.
+  await page.locator("#mermaidMode").click();
+  await source.fill('flowchart TD\n PerfA["A"] --> PerfB["B"]');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  await page.locator('#canvas [data-node="PerfA"]').getByText("A",{exact:true}).click();
+  const perfPort=page.locator('#canvas [data-port="PerfA"][data-port-id="e"]');
+  const perfBox=await perfPort.boundingBox();
+  await page.mouse.move(perfBox.x+perfBox.width/2,perfBox.y+perfBox.height/2);await page.mouse.down();
+  await page.evaluate(()=>{window.__perfGroup=document.querySelector("#canvas > g");});
+  await page.mouse.move(perfBox.x+perfBox.width/2+80,perfBox.y+perfBox.height/2+20,{steps:12});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(()=>window.__perfGroup===document.querySelector("#canvas > g")),true);
+  await page.keyboard.press("Escape");await page.mouse.up();
+  assert.doesNotMatch(await source.inputValue(),/PerfA --> PerfA/);
   // Retarget an existing relation without losing its type, label or undo history.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n A["元"]\n B["旧先"]\n C["新先"]\n A -.->|条件| B');

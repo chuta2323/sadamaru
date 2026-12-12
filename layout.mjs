@@ -18,12 +18,13 @@ function labelWidth(value){
 export function flowLines(label,kind,width=160){
   const available=Math.max(14,kind==="decision"?width*.60:width-(kind==="io"?48:24));
   const lines=[];
-  let line="";
+  let line="",widthUsed=0;
   for(const character of label){
-    if(line&&labelWidth(line+character)>available){
-      lines.push(line);line="";
+    const next=labelWidth(character);
+    if(line&&widthUsed+next>available){
+      lines.push(line);line="";widthUsed=0;
     }
-    line+=character;
+    line+=character;widthUsed+=next;
   }
   lines.push(line);
   return lines;
@@ -45,13 +46,12 @@ export function snap(value){return Math.round(value/GRID_SIZE)*GRID_SIZE;}
  */
 export function size(node,type){
   if(node.kind==="start"||node.kind==="end")return {w:40,h:40};
-  const text=labelWidth(node.label);
-  if(type==="class")return {w:compactSize(Math.max(160,text+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+node.members.length*18))};
+  if(type==="class")return {w:compactSize(Math.max(160,labelWidth(node.label)+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+node.members.length*18))};
   if(type==="flow"){
     const count=flowLines(node.label,node.kind).length;
     return {w:160,h:node.kind==="decision"?compactSize(Math.max(80,count*48)):compactSize(Math.max(40,count*16+16))};
   }
-  return {w:compactSize(Math.max(120,text+24)),h:type==="sequence"?60:40};
+  return {w:compactSize(Math.max(120,labelWidth(node.label)+24)),h:type==="sequence"?60:40};
 }
 /** @brief Compute deterministic initial positions, respecting direction and sequence order.
  * @param [in] graph Graph model.
@@ -317,13 +317,19 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
   const pairs=starts.flatMap(start=>ends.map(end=>({start,end,first:escapePort(a,start),last:escapePort(b,end)})));
   pairs.sort((p,q)=>Math.abs(p.start.x-p.end.x)+Math.abs(p.start.y-p.end.y)-Math.abs(q.start.x-q.end.x)-Math.abs(q.start.y-q.end.y));
   let best=null,bestCost=null;
+  const seen=new Map();
   /**
    * @brief Evaluate one orthogonal candidate using node conflicts, line conflicts, bends and distance.
    * @param [in] pair Endpoint and escape-point pair.
    * @param [in] middle Intermediate points between escape points.
    */
-  function consider({start,end,first,last},middle){
-    const inner=simplify([first,...middle,last]);
+  function consider(pair,middle){
+    const {start,end,first,last}=pair,inner=simplify([first,...middle,last]);
+    const key=inner.map(p=>p.x+","+p.y).join(";");
+    let keys=seen.get(pair);
+    if(!keys){keys=new Set();seen.set(pair,keys);}
+    if(keys.has(key))return;
+    keys.add(key);
     // All middle segments must remain outside both endpoint rectangles.
     let hits=segments(inner).reduce((sum,s)=>sum+Number(penetrates(s,a))+Number(b!==a&&penetrates(s,b)),0);
     const points=simplify([start,...inner,end]);
@@ -337,17 +343,19 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
         hits++;
       }
     }
+    if(bestCost&&hits>bestCost[0])return;
     for(const s of lines){
       for(const r of others){
         if(penetrates(s,r,EDGE_SPACING)){
           hits++;
+          if(bestCost&&hits>bestCost[0])return;
         }
       }
     }
-    if(bestCost&&hits>bestCost[0])return;
     let parallel=0,crossings=0,length=0;
     for(const s of lines){
       const c=conflicts(s,previous);parallel+=c.parallel;crossings+=c.crossings;
+      if(bestCost&&hits===bestCost[0]&&parallel+crossings>bestCost[1])return;
       length+=s.right-s.left+s.bottom-s.top;
     }
     const cost=[hits,parallel+crossings,parallel,lines.length-1,length];
