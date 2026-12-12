@@ -23,12 +23,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-2.3.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-2.4.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-2.3.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-2.4.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.3.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.4.0")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -142,57 +142,68 @@ try{
   await page.setViewportSize({width:390,height:844});
   const sizes=await typeButtons.evaluateAll(buttons=>buttons.map(button=>({w:button.offsetWidth,h:button.offsetHeight})));
   assert.ok(sizes.every(size=>size.w>=44&&size.h>=44));
-  assert.equal(await page.locator("#commandBar").isVisible(),false);
+  assert.equal(await page.locator("#commandBar").count(),0);
   await page.setViewportSize({width:1280,height:800});
   await page.locator("#mermaidMode").click();
   await source.fill("flowchart TD\n");
   await page.locator("#diagramMode").click();
-  const command=page.locator("#commandInput");
-  await command.waitFor({state:"visible"});
-  const run=async value=>{
-    await command.fill(value);
-    await command.press("Enter");
-    assert.equal(await command.inputValue(),"");
-    assert.equal(await command.evaluate(input=>document.activeElement===input),true);
-  };
-  await run("@開始");
-  await run("?判定");
+  const input=page.locator("#inlineText"),well=page.locator("#nodeWell");
+  await well.click();
+  await input.waitFor({state:"visible"});
+  assert.equal(await page.locator("#canvas [data-node]").count(),0);
+  // Process -> decision -> terminal with a shape cycle and no phantom nodes.
+  await input.fill("開始処理");
+  await input.press("Enter");
+  assert.equal(await page.locator("#canvas [data-node]").count(),1);
+  assert.equal(await input.evaluate(el=>document.activeElement===el),true);
+  await input.press("Tab");
+  assert.equal(await input.getAttribute("placeholder"),"分岐");
+  await input.fill("判定");
+  await input.dispatchEvent("keydown",{key:"Enter",isComposing:true});
+  assert.equal(await page.locator("#canvas [data-node]").count(),1);
+  await input.press("Enter");
   const prior=await readState();
-  await run(">出力");
-  const cliState=await readState();
-  assert.match(cliState.source,/N1\(\["開始"\]\)/);
-  assert.match(cliState.source,/N2\{"判定"\}/);
-  assert.match(cliState.source,/N3\[\/"出力"\/\]/);
-  assert.match(cliState.source,/N1 --> N2/);
-  assert.match(cliState.source,/N2 --> N3/);
+  await input.press("Tab");await input.press("Tab");
+  await page.locator('#palette button[data-kind="terminal"]').click();
+  assert.equal(await input.getAttribute("placeholder"),"開始・終了");
+  await input.fill("終了");
+  await input.press("Control+Enter");
+  const chain=await readState();
+  assert.match(chain.source,/N1\["開始処理"\]/);
+  assert.match(chain.source,/N2\{"判定"\}/);
+  assert.match(chain.source,/N3\(\["終了"\]\)/);
+  assert.match(chain.source,/N1 --> N2/);
+  assert.match(chain.source,/N2 --> N3/);
   assert.equal(await page.locator("#canvas [data-node]").count(),3);
   assert.equal(await page.locator("#canvas [data-edge]").count(),2);
-  assert.ok(cliState.positions.N2.y>cliState.positions.N1.y+60);
-  assert.ok(cliState.positions.N3.y>cliState.positions.N2.y+100);
-  await command.fill("?");
-  await command.press("Enter");
-  assert.equal(await command.inputValue(),"?");
-  assert.deepEqual(await readState(),cliState);
-  await command.fill("IME");
-  await command.dispatchEvent("keydown",{key:"Enter",isComposing:true});
-  assert.deepEqual(await readState(),cliState);
-  await page.locator("#undo").click();
-  assert.deepEqual(await readState(),prior);
-  await page.locator("#redo").click();
-  assert.deepEqual(await readState(),cliState);
-  await page.locator('#canvas [data-node="N1"]').getByText("開始",{exact:true}).click();
-  await run("別処理");
+  assert.equal(await input.isVisible(),false);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),prior);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),chain);
+  // Selected existing node is the branch source; Shift+Enter creates its sibling.
+  await page.locator('#canvas [data-node="N2"]').getByText("判定",{exact:true}).click();
+  await page.keyboard.press("Shift+Enter");
+  await input.fill("別処理");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/N1 --> N4/);
-  assert.doesNotMatch(await source.inputValue(),/N3 --> N4/);
+  assert.equal((await readState()).positions.N4.y,chain.positions.N2.y);
+  await well.click();await input.fill("破棄");await input.press("Escape");
+  assert.equal(await page.locator("#canvas [data-node]").count(),4);
+  assert.doesNotMatch(await source.inputValue(),/破棄/);
+  await well.click();await input.press("Enter");
+  assert.equal(await input.isVisible(),false);
+  assert.equal(await page.locator("#canvas [data-node]").count(),4);
   await page.locator("#mermaidMode").click();
   await frame.locator("#diagram svg").getByText("別処理",{exact:true}).first().waitFor({timeout:30000});
-  assert.equal(await page.locator("#commandBar").isVisible(),false);
   await page.locator("#diagramMode").click();
-  await page.locator("#canvas").getByText("別処理",{exact:true}).waitFor();
   await page.reload();
   assert.match(await source.inputValue(),/N1 --> N4/);
+  for(const [code,expected] of [[diagrams[1][0],"class N1"],[diagrams[2][0],'state "Next" as N1'],[diagrams[3][0],"participant N1 as Next"]]){
+    await page.locator("#mermaidMode").click();await source.fill(code);await page.locator("#diagramMode").click();
+    await page.locator("#canvas [data-node]").first().locator("text").first().click();
+    await well.click();await input.fill("Next");await input.press("Control+Enter");
+    assert.ok((await source.inputValue()).includes(expected));
+  }
   assert.deepEqual(errors,[]);
-  console.log("PASS command placement, chaining, branching, IME, undo/redo and Mermaid sync");
+  console.log("PASS direct draft input, chaining, branch placement, IME, undo/redo and Mermaid sync");
   console.log("PASS source preservation, lazy preview, recovery, GUI edit, mode switch and history");
 }finally{
   await browser.close();

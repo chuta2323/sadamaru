@@ -60,7 +60,7 @@ export function autoLayout(graph){
   return result;
 }
 
-/** @brief Find a grid-aligned, unoccupied position for a command node.
+/** @brief Find a grid-aligned, unoccupied position for a new node.
  * @param [in] dims New node dimensions.
  * @param [in] obstacles Existing node rectangles.
  * @param [in] origin Selected source rectangle, or null.
@@ -69,7 +69,7 @@ export function autoLayout(graph){
  * @param [in] limit Absolute coordinate limit.
  * @return Position of the new node.
  */
-export function commandPosition(dims,obstacles,origin,center,direction,limit){
+export function nextNodePosition(dims,obstacles,origin,center,direction,limit){
   const GAP=60,CLEARANCE=20;
   const horizontal=["LR","RL"].includes(direction),reverse=["RL","BT"].includes(direction);
   const sign=reverse?-1:1;
@@ -83,9 +83,20 @@ export function commandPosition(dims,obstacles,origin,center,direction,limit){
     }
   }
   x=Math.max(-limit,Math.min(limit,x));y=Math.max(-limit,Math.min(limit,y));
-  while(Math.abs(x)<=limit&&Math.abs(y)<=limit){
-    if(!obstacles.some(r=>x<r.x+r.w+CLEARANCE&&x+dims.w+CLEARANCE>r.x&&y<r.y+r.h+CLEARANCE&&y+dims.h+CLEARANCE>r.y))return {x,y};
-    if(horizontal){x+=GRID_SIZE*sign;}else{y+=GRID_SIZE*sign;}
+  const free=(px,py)=>Math.abs(px)<=limit&&Math.abs(py)<=limit&&!obstacles.some(r=>px<r.x+r.w+CLEARANCE&&px+dims.w+CLEARANCE>r.x&&py<r.y+r.h+CLEARANCE&&py+dims.h+CLEARANCE>r.y);
+  if(origin){
+    const step=snap((horizontal?dims.h:dims.w)+GAP);
+    for(let offset=0;offset<=2*limit;offset+=step){
+      for(const side of offset?[1,-1]:[1]){
+        const px=x+(horizontal?0:side*offset),py=y+(horizontal?side*offset:0);
+        if(free(px,py))return {x:px,y:py};
+      }
+    }
+  }else{
+    while(Math.abs(x)<=limit&&Math.abs(y)<=limit){
+      if(free(x,y))return {x,y};
+      if(horizontal){x+=GRID_SIZE*sign;}else{y+=GRID_SIZE*sign;}
+    }
   }
   throw Error("配置できる空き領域がありません。");
 }

@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,parseCommand} from "./model.mjs?v=2.3.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,commandPosition} from "./layout.mjs?v=2.3.0";
-import {createPreview} from "./mermaid-preview.mjs?v=2.3.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=2.4.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=2.4.0";
+import {createPreview} from "./mermaid-preview.mjs?v=2.4.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -237,11 +237,22 @@ function viewport(){
   canvas.style.backgroundSize=(20*view.scale)+"px "+(20*view.scale)+"px";
   canvas.style.backgroundPosition=(-view.x*view.scale)+"px "+(-view.y*view.scale)+"px";
   $("zoom").textContent=Math.round(view.scale*100)+"%";
+  positionDrawingControls();
 }
 /** @brief Redraw the diagram without changing its viewport. */
 function render(){
-  if(!graph||mode!=="diagram")return;
-  draw(canvas,true);viewport();
+  if(!graph||mode!=="diagram"){positionDrawingControls();return;}
+  draw(canvas,true);
+  if(inline?.kind==="draft"){
+    const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
+    const origin=rectangles().get(inline.from);
+    if(origin){
+      const points=route(origin,r,graph.type==="sequence",graph.edges.length,{}).map(p=>p.x+","+p.y).join(" ");
+      ghost.append(svg("polyline",{points,fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5}));
+    }
+    ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
+  }
+  viewport();
   if(drag?.kind==="connect"&&drag.end){
     const r=rectangles().get(drag.id),p=r&&ports(r)[drag.port];
     if(p){canvas.append(svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"}));}
@@ -272,11 +283,11 @@ function controls(){
   $("svgSave").disabled=mode!=="diagram"||!graph||!graph.nodes.length;$("pngCopy").disabled=mode!=="diagram"||!graph||!graph.nodes.length||copying;
   $("undo").disabled=!undo.length;$("redo").disabled=!redo.length;
   canvas.toggleAttribute("hidden",!editable);
+  if(!editable){$("nodeWell").hidden=true;}
   $("invalidDrawing").hidden=editable;
   const item=selection&&graph?(selection.kind==="node"?graph.nodes:graph.edges).find(n=>n.id===selection.id):null;
-  $("inspector").hidden=!editable||!item;
-  $("commandBar").hidden=mode!=="diagram"||graph?.type!=="flow";
-  $("commandSource").textContent=selection?.kind==="node"&&item?"接続元: "+item.label:"接続なし";
+  $("inspector").hidden=!editable||!item||inline?.kind==="draft";
+
   if(item){
     $("label").value=item.label;$("label").disabled=["start","end"].includes(item.kind);
     $("membersBox").hidden=!(graph.type==="class"&&selection.kind==="node");
@@ -454,51 +465,157 @@ function addNode(kind,location){
     g.nodes.push(node);state.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
   });
 }
-/** @brief Create a flowchart node and its optional connector in one transaction. */
-function executeCommand(){
-  if(mode!=="diagram"||drag)return;
-  finishInline(true);flush();
-  if(graph?.type!=="flow")return;
-  const input=$("commandInput");
-  if(!input.value.trim())return;
-  let command;
+/** @brief Return editable node kinds for the current diagram.
+ * @return Node kinds, excluding implicit state pseudonodes.
+ */
+function draftKinds(){
+  return Object.keys(NODE_TYPES[graph.type]).filter(kind=>!["start","end"].includes(kind));
+}
+/** @brief Calculate the draft geometry without changing the saved diagram.
+ * @param [in] draft Pending node.
+ * @param [in] label Display text.
+ * @return Node rectangle.
+ */
+function draftRectangle(draft,label){
+  const node={id:"",kind:draft.nodeKind,label,members:[]},dims=size(node,graph.type),map=rectangles();
+  const origin=map.get(draft.from)??null,center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
+  const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+80))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,graph.direction,MAX_COORD);
+  if(Math.abs(position.x)>MAX_COORD||Math.abs(position.y)>MAX_COORD)throw Error("配置できる空き領域がありません。");
+  return {...position,...dims,node};
+}
+/** @brief Reveal the new shape without moving existing diagram objects.
+ * @param [in] r Node rectangle.
+ */
+function reveal(r){
+  const w=surface.clientWidth/view.scale,h=surface.clientHeight/view.scale,margin=48/view.scale;
+  const left=r.x-margin,right=r.x+r.w+margin,top=r.y-margin,bottom=r.y+r.h+margin;
+  view.x=right-left>w?r.x+(r.w-w)/2:Math.min(left,Math.max(view.x,right-w));
+  view.y=bottom-top>h?r.y+(r.h-h)/2:Math.min(top,Math.max(view.y,bottom-h));
+  viewport();
+}
+/** @brief Start inline input of an uncommitted node linked to a selected source.
+ * @param [in] from Source node ID or null for an independent node.
+ * @param [in] kind Optional initial shape.
+ */
+function startDraft(from=null,kind=null){
+  if(mode!=="diagram"||!graph||drag||inline)return;
+  const origin=graph.nodes.find(n=>n.id===from);
+  if(from&&!origin)return;
+  if(origin?.kind==="end"){status("status","終了状態からは接続できません。",true);return;}
+  const kinds=draftKinds(),nodeKind=kinds.includes(kind)?kind:kinds[0],draft={kind:"draft",from,nodeKind,op:edgeOp};
   try{
-    command=parseCommand(input.value);
+    draft.rect=draftRectangle(draft,NODE_TYPES[graph.type][nodeKind]);
   }catch(error){
     status("status",error.message,true);return;
   }
-  const from=selection?.kind==="node"?selection.id:null;
-  let created;
-  const success=edit(g=>{
-    const map=rectangles(),origin=map.get(from)??null;
-    const id=newId(g,command.kind),node={id,...command,members:[]},dims=size(node,g.type);
-    const center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
-    const position=commandPosition(dims,[...map.values()],origin,center,g.direction,MAX_COORD);
-    g.nodes.push(node);state.positions[id]=position;
-    if(origin){
-      const target={...position,...dims,node};
-      const fromPort=nearestPort(origin,{x:target.x+target.w/2,y:target.y+target.h/2});
-      const toPort=nearestPort(target,{x:origin.x+origin.w/2,y:origin.y+origin.h/2});
-      const edgeId="e"+g.edges.length;
-      g.edges.push({id:edgeId,from,to:id,op:edgeOp,label:""});
-      state.routes[edgeId]={mode:"orthogonal",fromPort,toPort};
-    }
-    selection={kind:"node",id};created={...position,...dims};
-  });
-  if(!success)return;
-  // Keep the new node visible while leaving the rest of the drawing in place.
-  const w=surface.clientWidth/view.scale,h=surface.clientHeight/view.scale,margin=24/view.scale;
-  const left=created.x-margin,right=created.x+created.w+margin,top=created.y-margin,bottom=created.y+created.h+margin;
-  view.x=right-left>w?created.x+(created.w-w)/2:Math.min(left,Math.max(view.x,right-w));
-  view.y=bottom-top>h?created.y+(created.h-h)/2:Math.min(top,Math.max(view.y,bottom-h));
-  viewport();input.value="";input.focus({preventScroll:true});
-  status("status",from?"図形を追加・接続しました。":"図形を追加しました。");
+  inline=draft;
+  const input=$("inlineText");
+  input.value="";input.placeholder=NODE_TYPES[graph.type][nodeKind];input.hidden=false;
+  controls();render();reveal(draft.rect);input.focus({preventScroll:true});
+  status("status","Enter: 次へ · Shift+Enter: 分岐 · Tab: 図形変更 · Ctrl+Enter: 確定 · Esc: 終了");
 }
-$("commandInput").addEventListener("keydown",event=>{
-  if(event.key!=="Enter"||event.isComposing||event.keyCode===229)return;
-  event.preventDefault();executeCommand();
-});
-$("commandRun").onclick=executeCommand;
+/** @brief Change only the pending node's shape, keeping its typed label.
+ * @param [in] reverse Cycle backward.
+ */
+function cycleDraft(reverse){
+  if(inline?.kind!=="draft")return;
+  const kinds=draftKinds(),next=kinds[(kinds.indexOf(inline.nodeKind)+(reverse?kinds.length-1:1))%kinds.length];
+  changeDraftKind(next);
+}
+/** @brief Switch the pending shape via keyboard or palette without committing its text.
+ * @param [in] next Node kind.
+ */
+function changeDraftKind(next){
+  if(inline?.kind!=="draft"||!draftKinds().includes(next))return;
+  try{
+    const candidate={...inline,nodeKind:next};
+    candidate.rect=draftRectangle(candidate,NODE_TYPES[graph.type][next]);
+    inline=candidate;$("inlineText").placeholder=NODE_TYPES[graph.type][next];render();reveal(candidate.rect);
+  }catch(error){
+    status("status",error.message,true);
+  }
+}
+/** @brief Commit one drafted node and connector as one undoable model operation.
+ * @param [in] draft Pending node.
+ * @param [in] label Node label.
+ * @retval true Added successfully.
+ * @retval false Rejected without modifying the diagram.
+ */
+function commitDraft(draft,label){
+  return edit(g=>{
+    const r=draftRectangle(draft,label),origin=rectangles().get(draft.from),id=newId(g,draft.nodeKind),node={...r.node,id};
+    g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
+    if(origin){
+      const edgeId="e"+g.edges.length;
+      g.edges.push({id:edgeId,from:draft.from,to:id,op:draft.op,label:g.type==="sequence"?"message":""});
+      if(g.type!=="sequence"){
+        const fromPort=nearestPort(origin,{x:r.x+r.w/2,y:r.y+r.h/2}),toPort=nearestPort(r,{x:origin.x+origin.w/2,y:origin.y+origin.h/2});
+        state.routes[edgeId]={mode:"orthogonal",fromPort,toPort};
+      }
+    }
+    selection={kind:"node",id};
+  });
+}
+/** @brief Determine an unambiguous incoming source for a sibling addition.
+ * @param [in] id Node ID.
+ * @return Source ID or null; throws for ambiguous incoming edges.
+ */
+function branchSource(id){
+  const parents=[...new Set(graph.edges.filter(e=>e.to===id&&e.from!==id).map(e=>e.from))];
+  if(parents.length>1)throw Error("接続元が複数あります。分岐元を選択してEnterを押してください。");
+  return parents[0]??null;
+}
+/** @brief Continue from the current node, or create a sibling from its source.
+ * @param [in] branch Add a sibling instead of a successor.
+ */
+function continueDrawing(branch=false){
+  if(mode!=="diagram"||!graph||drag)return;
+  if(inline?.kind==="edge"){finishInline(true);return;}
+  const pending=inline?.kind==="draft"?inline:null;
+  const selected=selection?.kind==="node"?selection.id:null;
+  if(!pending&&!selected&&graph.nodes.length&&selection?.kind==="edge")return;
+  let from;
+  try{
+    if(branch){from=pending?pending.from:selected?branchSource(selected):null;}
+  }catch(error){
+    status("status",error.message,true);return;
+  }
+  if(pending&&!$("inlineText").value.trim()){
+    if(branch){
+      finishInline(false);startDraft(from,pending.nodeKind);
+    }else{
+      finishInline(false);
+    }
+    return;
+  }
+  if(!finishInline(true,true))return;
+  if(!branch){from=selection?.kind==="node"?selection.id:null;}
+  startDraft(from);
+}
+/** @brief Position draft text and the selected node's addition button in screen coordinates. */
+function positionDrawingControls(){
+  const input=$("inlineText"),well=$("nodeWell");
+  if(mode!=="diagram"||!graph){well.hidden=true;return;}
+  const draft=inline?.kind==="draft"?inline:null;
+  const rect=draft?.rect??(selection?.kind==="node"?rectangles().get(selection.id):null);
+  if(draft){
+    const r=draft.rect,w=Math.min(surface.clientWidth,Math.max(120,r.w*view.scale-12));
+    input.style.width=w+"px";
+    input.style.left=Math.max(0,Math.min(surface.clientWidth-w,(r.x+r.w/2-view.x)*view.scale-w/2))+"px";
+    input.style.top=Math.max(0,Math.min(surface.clientHeight-input.offsetHeight,(r.y+r.h/2-view.y)*view.scale-input.offsetHeight/2))+"px";
+  }
+  const empty=!graph.nodes.length&&!draft;
+  if(drag||(!rect&&!empty)||rect?.node.kind==="end"||inline?.kind==="edge"){well.hidden=true;return;}
+  const x=rect?(rect.x+rect.w-view.x)*view.scale+16:surface.clientWidth/2;
+  const y=rect?(rect.y+rect.h/2-view.y)*view.scale:surface.clientHeight/2;
+  if(x<0||x>surface.clientWidth+20||y<0||y>surface.clientHeight){well.hidden=true;return;}
+  well.hidden=false;
+  const w=well.offsetWidth,h=well.offsetHeight;
+  well.style.left=Math.max(0,Math.min(surface.clientWidth-w,x-w/2))+"px";
+  well.style.top=Math.max(0,Math.min(surface.clientHeight-h,y-h/2))+"px";
+}
+$("nodeWell").addEventListener("pointerdown",event=>event.preventDefault());
+$("nodeWell").onclick=()=>continueDrawing();
 /** @brief Show the shape palette for the current diagram type.
  * @param [in] type Diagram type.
  */
@@ -514,7 +631,15 @@ function palette(type){
     else if(kind==="actor"){icon.append(svg("circle",{cx:32,cy:10,r:5,...attrs}),svg("path",{d:"M32 15v12 M20 21h24 M32 27l-10 12 M32 27l10 12",...attrs}));}
     else{icon.append(svg("rect",{x:4,y:6,width:56,height:30,rx:["terminal","state"].includes(kind)?12:0,...attrs}));if(kind==="class"){icon.append(svg("path",{d:"M4 17H60M4 26H60",...attrs}));}}
     const caption=document.createElement("span");caption.textContent=name;button.append(icon,caption);
-    button.onclick=()=>addNode(kind);
+    button.addEventListener("pointerdown",event=>{
+      if(inline?.kind==="draft"&&draftKinds().includes(kind)){event.preventDefault();}
+    });
+    button.onclick=()=>{
+      if(inline?.kind==="draft"){
+        changeDraftKind(kind);return;
+      }
+      addNode(kind);
+    };
     button.addEventListener("dragstart",event=>{event.dataTransfer.setData("application/x-sadamaru-shape",kind);event.dataTransfer.effectAllowed="copy";});
     return button;
   }));
@@ -568,30 +693,66 @@ $("apply").onclick=()=>{if(!selection)return;const selected=selection,value=$("l
  * @param [in] id Selected ID.
  */
 function startInline(kind,id){
-  if(!graph||inline)return;
+  if(!graph||inline||mode!=="diagram")return;
   const item=(kind==="node"?graph.nodes:graph.edges).find(n=>n.id===id);
   if(!item||["start","end"].includes(item.kind))return;
   select(kind,id);
   const el=[...canvas.querySelectorAll(kind==="node"?"[data-node]":"[data-label]")].find(el=>kind==="node"?el.dataset.node===id:el.dataset.label===id);
   if(!el){$("label").focus();$("label").select();return;}
   const b=(kind==="node"?el.querySelector("text")??el:el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
-  input.hidden=false;input.value=item.label;input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
+  input.hidden=false;input.placeholder="";input.value=item.label;input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
   input.style.left=Math.max(0,Math.min(surface.clientWidth-input.offsetWidth,b.left-s.left+(b.width-input.offsetWidth)/2))+"px";
-  input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id};input.focus();input.select();
+  input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id};input.focus({preventScroll:true});input.select();positionDrawingControls();
 }
 /** @brief Commit or cancel the native inline editor.
  * @param [in] commit Keep the change.
+ * @param [in] retry Retain rejected input for correction during keyboard continuation.
+ * @retval true Input completed or canceled.
+ * @retval false Invalid input was not committed.
  */
-function finishInline(commit){
-  if(!inline)return;
+function finishInline(commit,retry=false){
+  if(!inline)return true;
   const target=inline,input=$("inlineText"),value=input.value;
-  inline=null;input.hidden=true;
-  if(commit){edit(g=>{const item=(target.kind==="node"?g.nodes:g.edges).find(n=>n.id===target.id);if(item){item.label=value;}});}
+  inline=null;input.hidden=true;input.placeholder="";
+  let success=true;
+  if(commit){
+    if(target.kind==="draft"){
+      if(value.trim()){
+        success=commitDraft(target,value.trim());
+      }
+    }else{
+      success=edit(g=>{
+        const item=(target.kind==="node"?g.nodes:g.edges).find(n=>n.id===target.id);
+        if(item){item.label=value;}
+      });
+    }
+  }
+  if(!success&&retry){
+    if(target.kind==="draft"){
+      inline=target;input.hidden=false;input.placeholder=NODE_TYPES[graph.type][target.nodeKind];input.value=value;render();input.focus({preventScroll:true});
+    }else{
+      startInline(target.kind,target.id);input.value=value;
+    }
+  }else{
+    controls();render();
+  }
+  return success;
 }
 $("inlineText").addEventListener("blur",()=>finishInline(true));
-$("inlineText").addEventListener("keydown",e=>{
-  if(e.isComposing||e.keyCode===229)return;
-  if(e.key==="Enter"||e.key==="Escape"){e.preventDefault();finishInline(e.key==="Enter");}
+$("inlineText").addEventListener("keydown",event=>{
+  if(event.isComposing||event.keyCode===229||event.repeat)return;
+  if(event.key==="Escape"){
+    event.preventDefault();finishInline(false);return;
+  }
+  if(event.key==="F2"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
+    event.preventDefault();finishInline(true,true);return;
+  }
+  if(event.key==="Tab"&&inline?.kind==="draft"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    event.preventDefault();cycleDraft(event.shiftKey);return;
+  }
+  if(event.key==="Enter"){
+    event.preventDefault();continueDrawing(event.shiftKey);
+  }
 });
 /** @brief Find a connection target near a node.
  * @param [in] p World position.
@@ -749,7 +910,10 @@ $("pngCopy").onclick=async()=>{
   finally{copying=false;controls();}
 };
 document.addEventListener("keydown",e=>{
-  if(e.target.closest("input,textarea,select")||drag&&e.key!=="Escape")return;
+  if(e.isComposing||e.keyCode===229||e.target.closest("input,textarea,select")||drag&&e.key!=="Escape")return;
+  if(mode==="diagram"&&e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&!e.target.closest("button")){
+    e.preventDefault();continueDrawing(e.shiftKey);return;
+  }
   if(mode!=="diagram"&&["Delete","F2","Escape"].includes(e.key))return;
   if(mode!=="diagram"&&(e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==="d"||e.shiftKey&&e.key.toLowerCase()==="c"))return;
   if(e.key==="Delete"){e.preventDefault();remove();}
@@ -765,6 +929,7 @@ catch{storageBlocked=true;status("status","以前の自動保存を保護して�
 source.value=state.source;rebuild();
 if(!graph){setMode("mermaid");}
 window.addEventListener("resize",()=>{if(graph){viewport();}});
+new ResizeObserver(()=>{if(graph&&mode==="diagram"){viewport();}}).observe(surface);
 window.addEventListener("pagehide",()=>{finishInline(true);flush();});
 
 /** @brief Register offline support and retire the old editor's worker without changing saved drawings. */

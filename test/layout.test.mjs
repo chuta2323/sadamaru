@@ -1,7 +1,7 @@
 /** @file layout.test.mjs @brief Regression tests for direct manipulation geometry. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ports,nearestPort,route,snap,commandPosition} from "../layout.mjs";
+import {ports,nearestPort,route,snap,nextNodePosition} from "../layout.mjs";
 const a={x:100,y:100,w:140,h:60,node:{kind:"process"}};
 const b={x:400,y:300,w:140,h:60,node:{kind:"decision"}};
 test("rectangle and diamond expose eight outline ports",()=>{
@@ -25,13 +25,13 @@ test("sequence messages retain ordered horizontal positions",()=>{
   assert.equal(snap(53),60);
 });
 
-test("command placement respects direction and existing rectangles",()=>{
+test("connected node placement respects direction and branches",()=>{
   const source={x:100,y:100,w:140,h:60},dims={w:140,h:60},center={x:170,y:130};
-  assert.deepEqual(commandPosition(dims,[source],source,center,"TD",12000),{x:100,y:220});
-  assert.deepEqual(commandPosition(dims,[source],source,center,"LR",12000),{x:300,y:100});
-  assert.deepEqual(commandPosition(dims,[source],source,center,"RL",12000),{x:-100,y:100});
-  assert.deepEqual(commandPosition(dims,[source],source,center,"BT",12000),{x:100,y:-20});
-  assert.deepEqual(commandPosition(dims,[source,{x:100,y:220,w:140,h:60}],source,center,"TD",12000),{x:100,y:300});
-  assert.deepEqual(commandPosition(dims,[],null,center,"TD",12000),{x:100,y:100});
-  assert.throws(()=>commandPosition(dims,[{x:0,y:0,w:140,h:60}],null,{x:70,y:30},"TD",20));
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"TD",12000),{x:100,y:220});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"LR",12000),{x:300,y:100});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"RL",12000),{x:-100,y:100});
+  assert.deepEqual(nextNodePosition(dims,[source],source,center,"BT",12000),{x:100,y:-20});
+  assert.deepEqual(nextNodePosition(dims,[source,{x:100,y:220,w:140,h:60}],source,center,"TD",12000),{x:300,y:220});
+  assert.deepEqual(nextNodePosition(dims,[],null,center,"TD",12000),{x:100,y:100});
+  assert.throws(()=>nextNodePosition(dims,[{x:0,y:0,w:140,h:60}],null,{x:70,y:30},"TD",20));
 });

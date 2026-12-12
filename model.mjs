@@ -182,18 +182,6 @@ export function serialize(graph){
   }
   return out.join("\n")+"\n";
 }
-/** @brief Parse a flowchart command using its optional shape prefix.
- * @param [in] raw Command text.
- * @return Node kind and validated label.
- */
-export function parseCommand(raw){
-  const command=raw.trim(),kinds={"?":"decision","@":"terminal",">":"io"};
-  const kind=kinds[command[0]]??"process";
-  const label=text(kind==="process"?command:command.slice(1));
-  if(!label)throw Error("図形のテキストを入力してください。");
-  if(/[\[\]]/.test(label)||/-->|---|==>|-\.->/.test(label))throw Error("GUI未対応の図形構文");
-  return {kind,label};
-}
 /** @brief Allocate an unused node ID.
  * @param [in] graph Diagram.
  * @param [in] kind Node type.
