@@ -1,5 +1,19 @@
 /** @file layout.mjs @brief Diagram-specific automatic layout and connector geometry. */
 const GRID_SIZE=20;
+const NODE_GAP=40,PORT_CLEARANCE=12,EDGE_SPACING=10;
+const MAX_LANES=8;
+/** @brief Estimate the width of a single-line label at the canvas font size.
+ * @param [in] value Label text.
+ * @return Conservative width in drawing units.
+ */
+function labelWidth(value){
+  return [...value].reduce((w,c)=>w+(/[\x00-\x7f]/.test(c)?(/[MW@%]/.test(c)?13:9):14),0);
+}
+/** @brief Quantize a natural dimension so default node centers align on the grid.
+ * @param [in] value Required size.
+ * @return Size in double-grid units, within the supported size limit.
+ */
+function compactSize(value){return Math.min(4000,Math.ceil(value/(2*GRID_SIZE))*2*GRID_SIZE);}
 /** @brief Snap a coordinate to the drawing grid.
  * @param [in] value Coordinate.
  * @return Snapped coordinate.
@@ -12,8 +26,13 @@ export function snap(value){return Math.round(value/GRID_SIZE)*GRID_SIZE;}
  */
 export function size(node,type){
   if(node.kind==="start"||node.kind==="end")return {w:40,h:40};
-  if(type==="class")return {w:Math.max(180,snap(Math.max(node.label.length,...node.members.map(m=>m.length))*8+40)),h:Math.max(80,snap(55+node.members.length*18))};
-  return {w:Math.min(400,Math.max(140,snap(node.label.length*14+40))),h:node.kind==="decision"?100:60};
+  const text=labelWidth(node.label);
+  if(type==="class")return {w:compactSize(Math.max(160,text+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+node.members.length*18))};
+  if(node.kind==="decision"){
+    const w=Math.min(4000,Math.ceil(Math.max(160,text*1.6+32)/80)*80);
+    return {w,h:w/2};
+  }
+  return {w:compactSize(Math.max(120,text+(node.kind==="io"?48:24))),h:type==="sequence"?60:40};
 }
 /** @brief Compute deterministic initial positions, respecting direction and sequence order.
  * @param [in] graph Graph model.
@@ -23,7 +42,7 @@ export function autoLayout(graph){
   const result=new Map();
   if(graph.type==="sequence"){
     let x=60;
-    for(const n of graph.nodes){result.set(n.id,{x,y:40});x+=size(n,graph.type).w+80;}
+    for(const n of graph.nodes){result.set(n.id,{x,y:40});x+=size(n,graph.type).w+60;}
     return result;
   }
   const indegree=new Map(graph.nodes.map(n=>[n.id,0])),out=new Map(graph.nodes.map(n=>[n.id,[]]));
@@ -47,15 +66,20 @@ export function autoLayout(graph){
   for(const n of graph.nodes){const level=levels.get(n.id);if(!rows.has(level)){rows.set(level,[]);}rows.get(level).push(n);}
   const horizontal=["LR","RL"].includes(graph.direction),reverse=["BT","RL"].includes(graph.direction);
   const ordered=[...rows.entries()].sort((a,b)=>reverse?b[0]-a[0]:a[0]-b[0]);
+  const layers=ordered.map(([,nodes])=>{
+    const items=nodes.map(n=>({n,...size(n,graph.type)}));
+    return {items,span:items.reduce((sum,r)=>sum+(horizontal?r.h:r.w),0)+NODE_GAP*Math.max(0,items.length-1),extent:Math.max(...items.map(r=>horizontal?r.w:r.h))};
+  });
+  const maxSpan=Math.max(0,...layers.map(layer=>layer.span));
   let major=60;
-  for(const [,nodes] of ordered){
-    let minor=60,extent=0;
-    for(const n of nodes){
-      const {w,h}=size(n,graph.type);
-      result.set(n.id,horizontal?{x:major,y:minor}:{x:minor,y:major});
-      minor+=horizontal?h+60:w+60;extent=Math.max(extent,horizontal?w:h);
+  for(const {items,span,extent} of layers){
+    let minor=60+snap((maxSpan-span)/2);
+    for(const {n,w,h} of items){
+      const aligned=major+snap((extent-(horizontal?w:h))/2);
+      result.set(n.id,horizontal?{x:aligned,y:minor}:{x:minor,y:aligned});
+      minor+=(horizontal?h:w)+NODE_GAP;
     }
-    major+=extent+80;
+    major+=extent+NODE_GAP;
   }
   return result;
 }
@@ -70,7 +94,7 @@ export function autoLayout(graph){
  * @return Position of the new node.
  */
 export function nextNodePosition(dims,obstacles,origin,center,direction,limit){
-  const GAP=60,CLEARANCE=20;
+  const GAP=NODE_GAP,CLEARANCE=20;
   const horizontal=["LR","RL"].includes(direction),reverse=["RL","BT"].includes(direction);
   const sign=reverse?-1:1;
   let x=snap((origin?origin.x+origin.w/2:center.x)-dims.w/2);
@@ -142,42 +166,220 @@ export function nearestPort(r,target){
  */
 function escapePort(r,p){
   const dx=(p.x-r.x-r.w/2)/r.w,dy=(p.y-r.y-r.h/2)/r.h;
-  return Math.abs(dx)>=Math.abs(dy)?{x:dx>=0?r.x+r.w+20:r.x-20,y:p.y}:{x:p.x,y:dy>=0?r.y+r.h+20:r.y-20};
+  return Math.abs(dx)>=Math.abs(dy)?{x:dx>=0?r.x+r.w+PORT_CLEARANCE:r.x-PORT_CLEARANCE,y:p.y}:{x:p.x,y:dy>=0?r.y+r.h+PORT_CLEARANCE:r.y-PORT_CLEARANCE};
 }
 
+/** @brief Return the four side ports, on the real outline of every supported shape.
+ * @param [in] r Node rectangle.
+ * @return Port positions in north, east, south, west order.
+ */
+function sidePorts(r){
+  const p=ports(r);
+  const ids=r.node?.kind==="decision"?["v0","v1","v2","v3"]:r.node?.kind==="io"?["m0","m1","m2","m3"]:["n","e","s","w"];
+  return ids.map(id=>p[id]);
+}
+/** @brief Remove redundant points without collapsing a reversal.
+ * @param [in] points Polyline.
+ * @return Simplified polyline.
+ */
+function simplify(points){
+  const result=[];
+  for(const p of points){
+    const b=result.at(-1),a=result.at(-2);
+    if(b&&b.x===p.x&&b.y===p.y)continue;
+    if(a&&b&&((a.x===b.x&&b.x===p.x&&(b.y-a.y)*(p.y-b.y)>=0)||(a.y===b.y&&b.y===p.y&&(b.x-a.x)*(p.x-b.x)>=0))){
+      result.pop();
+    }
+    result.push(p);
+  }
+  return result;
+}
+/** @brief Convert a polyline into axis-aligned segment bounds.
+ * @param [in] points Polyline.
+ * @return Segment bounds with orientation.
+ */
+function segments(points){
+  return points.slice(1).map((b,i)=>{
+    const a=points[i];
+    return {left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y),vertical:a.x===b.x,horizontal:a.y===b.y};
+  }).filter(s=>s.left!==s.right||s.top!==s.bottom);
+}
+/** @brief Test whether a segment penetrates the interior of a padded rectangle.
+ * @param [in] s Segment bounds.
+ * @param [in] r Rectangle.
+ * @param [in] pad Extra clearance.
+ * @retval true Segment penetrates the rectangle.
+ * @retval false No penetration.
+ */
+function penetrates(s,r,pad=0){
+  return s.right>r.x-pad&&s.left<r.x+r.w+pad&&s.bottom>r.y-pad&&s.top<r.y+r.h+pad;
+}
+/** @brief Score crossings and close parallel runs against earlier connectors.
+ * @param [in] s Candidate segment.
+ * @param [in] previous Earlier orthogonal segments.
+ * @return Counts of parallel conflicts and crossings.
+ */
+function conflicts(s,previous){
+  let parallel=0,crossings=0;
+  for(const p of previous){
+    if(s.vertical&&p.vertical){
+      if(Math.abs(s.left-p.left)<EDGE_SPACING&&Math.min(s.bottom,p.bottom)-Math.max(s.top,p.top)>EDGE_SPACING){
+        parallel++;
+      }
+    }else if(s.horizontal&&p.horizontal){
+      if(Math.abs(s.top-p.top)<EDGE_SPACING&&Math.min(s.right,p.right)-Math.max(s.left,p.left)>EDGE_SPACING){
+        parallel++;
+      }
+    }else if(s.vertical&&p.horizontal){
+      if(s.left>p.left&&s.left<p.right&&p.top>s.top&&p.top<s.bottom){
+        crossings++;
+      }
+    }else if(s.horizontal&&p.vertical){
+      if(p.left>s.left&&p.left<s.right&&s.top>p.top&&s.top<p.bottom){
+        crossings++;
+      }
+    }
+  }
+  return {parallel,crossings};
+}
+/** @brief Compare route costs lexicographically.
+ * @param [in] a Candidate costs.
+ * @param [in] b Current best costs.
+ * @retval true Candidate is preferred.
+ * @retval false Candidate is not preferred.
+ */
+function cheaper(a,b){
+  if(!b)return true;
+  for(let i=0;i<a.length;i++){
+    if(a[i]!==b[i])return a[i]<b[i];
+  }
+  return false;
+}
+/** @brief Find nearby detour lanes; always keep both outer boundary lanes.
+ * @param [in] rects Obstacles and endpoints.
+ * @param [in] axis Coordinate axis.
+ * @param [in] a First escape point.
+ * @param [in] b Last escape point.
+ * @return Bounded, deterministic candidate coordinates.
+ */
+function lanes(rects,axis,a,b){
+  const dim=axis==="x"?"w":"h",center=(a[axis]+b[axis])/2;
+  const values=rects.flatMap(r=>[r[axis]-PORT_CLEARANCE,r[axis]+r[dim]+PORT_CLEARANCE]);
+  const outer=[Math.min(...values),Math.max(...values)];
+  const nearby=[...new Set(values)].sort((x,y)=>Math.abs(x-center)-Math.abs(y-center)||x-y).slice(0,MAX_LANES);
+  return [...new Set([...nearby,...outer])];
+}
 /** @brief Generate a polyline between two node rectangles or lifelines.
  * @param [in] a Source rectangle.
  * @param [in] b Target rectangle.
  * @param [in] sequence Whether this is a sequence diagram.
  * @param [in] index Message order.
  * @param [in] geometry Optional fixed endpoints, route and bends.
+ * @param [in] obstacles Other node rectangles.
+ * @param [in] priorPaths Previously routed connectors in model order.
  * @return Array of points.
+ * @note Automatic routing is a bounded heuristic. Explicit bends and straight lines take precedence.
  */
-export function route(a,b,sequence,index,geometry={}){
+export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[]){
   const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
   if(sequence){
     const y=150+index*60;
     return ax===bx?[{x:ax,y},{x:ax+48,y},{x:ax+48,y:y+24},{x:ax,y:y+24}]:[{x:ax,y},{x:bx,y}];
   }
-  if(geometry.fromPort||geometry.toPort||geometry.mode==="straight"||geometry.points?.length){
-    const ap=ports(a),bp=ports(b),start=ap[geometry.fromPort]??ap[nearestPort(a,{x:bx,y:by})],end=bp[geometry.toPort]??bp[nearestPort(b,{x:ax,y:ay})];
-    if(geometry.points?.length)return [start,...geometry.points,end];
-    if(geometry.mode==="straight"&&a!==b)return [start,end];
-    const first=escapePort(a,start),last=escapePort(b,end);
-    if(a===b){
-      const top=Math.min(a.y-40,first.y-20,last.y-20);
-      return [start,first,{x:first.x,y:top},{x:last.x,y:top},last,end];
+  const ap=ports(a),bp=ports(b);
+  const fixedStart=ap[geometry.fromPort],fixedEnd=bp[geometry.toPort];
+  if(geometry.points?.length||(geometry.mode==="straight"&&a!==b)){
+    const start=fixedStart??ap[nearestPort(a,{x:bx,y:by})],end=fixedEnd??bp[nearestPort(b,{x:ax,y:ay})];
+    return geometry.points?.length?[start,...geometry.points,end]:[start,end];
+  }
+  const all=Array.from(new Set([a,b,...obstacles])),others=all.filter(r=>r!==a&&r!==b);
+  const previous=Array.from(priorPaths).flatMap(segments).filter(s=>s.vertical||s.horizontal);
+  const starts=fixedStart?[fixedStart]:sidePorts(a),ends=fixedEnd?[fixedEnd]:sidePorts(b);
+  const pairs=starts.flatMap(start=>ends.map(end=>({start,end,first:escapePort(a,start),last:escapePort(b,end)})));
+  pairs.sort((p,q)=>Math.abs(p.start.x-p.end.x)+Math.abs(p.start.y-p.end.y)-Math.abs(q.start.x-q.end.x)-Math.abs(q.start.y-q.end.y));
+  let best=null,bestCost=null;
+  /**
+   * @brief Evaluate one orthogonal candidate using node conflicts, line conflicts, bends and distance.
+   * @param [in] pair Endpoint and escape-point pair.
+   * @param [in] middle Intermediate points between escape points.
+   */
+  function consider({start,end,first,last},middle){
+    const inner=simplify([first,...middle,last]);
+    // All middle segments must remain outside both endpoint rectangles.
+    let hits=segments(inner).reduce((sum,s)=>sum+Number(penetrates(s,a))+Number(b!==a&&penetrates(s,b)),0);
+    const points=simplify([start,...inner,end]);
+    const lines=segments(points);
+    if(!lines.length||lines.some(s=>!s.vertical&&!s.horizontal))return;
+    if(a===b&&lines.length<4)return;
+    // Avoid immediate reversals at the endpoint and within the route.
+    for(let i=1;i<points.length-1;i++){
+      const p=points[i-1],q=points[i],r=points[i+1];
+      if((p.x===q.x&&q.x===r.x&&(q.y-p.y)*(r.y-q.y)<0)||(p.y===q.y&&q.y===r.y&&(q.x-p.x)*(r.x-q.x)<0)){
+        hits++;
+      }
     }
-    const middleX=(first.x+last.x)/2;
-    return [start,first,{x:middleX,y:first.y},{x:middleX,y:last.y},last,end].filter((p,i,all)=>!i||p.x!==all[i-1].x||p.y!==all[i-1].y);
+    for(const s of lines){
+      for(const r of others){
+        if(penetrates(s,r,EDGE_SPACING)){
+          hits++;
+        }
+      }
+    }
+    if(bestCost&&hits>bestCost[0])return;
+    let parallel=0,crossings=0,length=0;
+    for(const s of lines){
+      const c=conflicts(s,previous);parallel+=c.parallel;crossings+=c.crossings;
+      length+=s.right-s.left+s.bottom-s.top;
+    }
+    const cost=[hits,parallel+crossings,parallel,lines.length-1,length];
+    if(cheaper(cost,bestCost)){
+      best=points;bestCost=cost;
+    }
   }
-  if(a===b)return [{x:a.x+a.w,y:ay},{x:a.x+a.w+40,y:ay},{x:a.x+a.w+40,y:a.y-30},{x:ax,y:a.y-30},{x:ax,y:a.y}];
-  if(Math.abs(bx-ax)>Math.abs(by-ay)){
-    const start={x:bx>=ax?a.x+a.w:a.x,y:ay},end={x:bx>=ax?b.x:b.x+b.w,y:by};
-    return [start,{x:(start.x+end.x)/2,y:ay},{x:(start.x+end.x)/2,y:by},end];
+  for(const pair of pairs){
+    const {first:f,last:l}=pair;
+    if(f.x===l.x||f.y===l.y){
+      consider(pair,[]);
+    }
+    // Midpoint elbows are symmetric when no obstacle demands a detour.
+    const mx=(f.x+l.x)/2,my=(f.y+l.y)/2;
+    consider(pair,[{x:mx,y:f.y},{x:mx,y:l.y}]);
+    consider(pair,[{x:f.x,y:my},{x:l.x,y:my}]);
+    consider(pair,[{x:f.x,y:l.y}]);
+    consider(pair,[{x:l.x,y:f.y}]);
+    if(bestCost?.slice(0,4).every(n=>n===0))return best;
   }
-  const start={x:ax,y:by>=ay?a.y+a.h:a.y},end={x:bx,y:by>=ay?b.y:b.y+b.h};
-  return [start,{x:ax,y:(start.y+end.y)/2},{x:bx,y:(start.y+end.y)/2},end];
+  // Search a bounded set of lanes only when basic orthogonal candidates conflict.
+  if(!bestCost||bestCost[0]||bestCost[1]){
+    for(const pair of pairs){
+      const {first:f,last:l}=pair;
+      const xs=lanes(all,"x",f,l),ys=lanes(all,"y",f,l);
+      for(const x of xs){
+        consider(pair,[{x,y:f.y},{x,y:l.y}]);
+      }
+      for(const y of ys){
+        consider(pair,[{x:f.x,y},{x:l.x,y}]);
+      }
+      if(!bestCost||bestCost[0]||bestCost[1]){
+        for(const x of xs){
+          for(const y of ys){
+            consider(pair,[{x,y:f.y},{x,y},{x:l.x,y}]);
+            consider(pair,[{x:f.x,y},{x,y},{x,y:l.y}]);
+          }
+        }
+      }
+    }
+  }
+  // A fixed self-loop with identical ports needs an out-and-back rectangular loop.
+  if(!best&&a===b){
+    const pair=pairs[0],f=pair.first,vertical=f.x===pair.start.x;
+    const outward=vertical?Math.sign(f.y-pair.start.y):Math.sign(f.x-pair.start.x);
+    const p=vertical?{x:f.x,y:f.y+outward*24}:{x:f.x+outward*24,y:f.y};
+    const q=vertical?{x:p.x+32,y:p.y}:{x:p.x,y:p.y+32};
+    const r=vertical?{x:q.x,y:f.y}:{x:f.x,y:q.y};
+    consider(pair,[p,q,r,f]);
+  }
+  return best??[pairs[0].start,pairs[0].first,{x:pairs[0].first.x,y:pairs[0].last.y},pairs[0].last,pairs[0].end];
 }
 /** @brief Locate the midpoint along a connector.
  * @param [in] points Polyline.
