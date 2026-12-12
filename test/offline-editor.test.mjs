@@ -377,7 +377,7 @@ try{
   await source.fill('flowchart TD\n BendA["A"] --> BendB["B"]');
   await page.locator("#diagramMode").click();await page.locator("#zoom").click();
   const line=page.locator('#canvas .edge[data-edge="e0"] polyline').last();
-  const readLine=()=>line.evaluate(el=>Array.from(el.points,p=>({x:p.x,y:p.y})));
+  const readLine=()=>line.evaluate(el=>el.getAttribute("points").trim().split(/\s+/).map(pair=>{const [x,y]=pair.split(",").map(Number);return {x,y};}));
   const originalLine=await readLine();
   assert.equal(originalLine.length,2);
   const lineBox=await line.boundingBox();
