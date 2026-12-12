@@ -1,0 +1,75 @@
+# @file release-v1.yml
+# @brief Publish the exact historical v1.0.0 snapshot without deploying it.
+name: Release historical v1.0.0
+on:
+  push:
+    branches:
+      - release/v1.0.0
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sadamaru-release-v1.0.0
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/release/v1.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_COMMIT: 3a5748e39f714684cda457d32885e5c0522892ec
+      RELEASE_TAG: v1.0.0
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 3a5748e39f714684cda457d32885e5c0522892ec
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify historical source and test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          grep -Fq 'style.css?v=1.0.0' index.html
+          grep -Fq 'app.mjs?v=1.0.0' index.html
+          grep -Fq 'core.mjs?v=1.0.0' app.mjs
+          grep -Fq 'Ver.1.0.0' README.md
+          node --check app.mjs
+          node --check core.mjs
+          node --test test/core.test.mjs
+      - name: Package deployable files from the original commit
+        run: |
+          set -euo pipefail
+          git archive --format=zip --output="$RUNNER_TEMP/sadamaru-v1.0.0.zip" HEAD .nojekyll README.md index.html style.css app.mjs core.mjs
+          unzip -t "$RUNNER_TEMP/sadamaru-v1.0.0.zip"
+          unzip -Z1 "$RUNNER_TEMP/sadamaru-v1.0.0.zip"
+      - name: Create historical GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Refuse existing releases and tags pointing to another commit.
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" 2>/dev/null)"; then
+            test "$(jq -r '.object.type' <<<"$ref")" = commit
+            test "$(jq -r '.object.sha' <<<"$ref")" = "$RELEASE_COMMIT"
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          UMLやフローチャートを自由配置・直接編集できる、sadamaru.（当時の名称：modelium.）の最初の正式版です。接続ポート、直交・自由折れ線、JSON保存・読み込み、SVG出力、PNGクリップボードコピーに対応しています。
+
+          配布用ZIPを解凍し、中身をWebサーバーの公開ディレクトリに配置してください。ビルドは不要です。v1.0.0はMIT License・PWA対応の導入前の版です。
+
+          当時のソースコードを変更せず、過去版として公開しています。
+          NOTES
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/sadamaru-v1.0.0.zip" \
+            --target "$RELEASE_COMMIT" \
+            --title "sadamaru. v1.0.0" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --latest=false
+          gh release view "$RELEASE_TAG" --json tagName,name,url,assets,isDraft,isPrerelease,targetCommitish
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$RELEASE_COMMIT"
