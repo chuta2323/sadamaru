@@ -16,19 +16,19 @@ try{
   });
   await page.goto("http://127.0.0.1:8765/");
   assert.match(await page.title(),/^sadamaru\./);
-  assert.equal(await page.locator("header .brand").textContent(),"sadamaru.");
+  assert.equal(await page.locator("header .logo").textContent(),"sadamaru.");
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-2.4.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.0.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-2.4.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.0.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=2.4.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.0.0")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -37,7 +37,22 @@ try{
   assert.equal(await page.locator("#official").getAttribute("srcdoc"),null);
   assert.equal(requests.some(url=>url.includes("mermaid.min.js")||url.includes("preview.html")),false);
   const diagramWidth=(await page.locator("#surface").boundingBox()).width;
-  assert.ok(diagramWidth>1000,"drawing canvas should occupy most of the window");
+  assert.ok(diagramWidth>1150,"drawing canvas should occupy most of the window");
+  assert.equal(await page.locator("#shapePanel").isVisible(),false);
+  assert.equal(await page.locator("#edgePanel").isVisible(),false);
+  assert.equal(await page.locator("#contextPanel").isVisible(),false);
+  assert.equal(await page.locator("#exportPanel").isVisible(),false);
+  await page.locator("#exportMenu").click();
+  assert.equal(await page.locator("#exportPanel").isVisible(),true);
+  assert.equal(await page.locator("#save").isVisible(),true);
+  assert.equal(await page.locator("#sourceSave").isVisible(),true);
+  assert.equal(await page.locator("#svgSave").isVisible(),true);
+  assert.equal(await page.locator("#pngCopy").isVisible(),true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#exportPanel").isVisible(),false);
+  await page.locator("#shortcutHelp").click();
+  assert.equal(await page.locator("#helpDialog").isVisible(),true);
+  await page.locator("#closeHelp").click();
   const frame=page.frameLocator("#official"),source=page.locator("#source");
   const diagrams=[
     ["flowchart TD\n A[OfflineFlow] --> B[Finish]","OfflineFlow"],
@@ -81,7 +96,11 @@ try{
   await source.fill(diagrams[0][0]);
   await page.locator("#diagramMode").click();
   await page.locator("#canvas").getByText("OfflineFlow",{exact:true}).waitFor();
+  await page.locator("#shapeMenu").click();
   await page.locator("#palette button[data-kind=process]").click();
+  assert.equal(await page.locator("#shapePanel").isVisible(),false);
+  await page.locator("#inlineText").fill("処理");
+  await page.locator("#inlineText").press("Control+Enter");
   assert.equal(await page.locator("#canvas [data-node]").count(),3);
   assert.match(await source.inputValue(),/N1\["処理"\]/);
   const readState=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("modelium.next.v1")));
@@ -96,7 +115,9 @@ try{
   assert.equal(await page.locator("#canvas [data-node]").count(),3);
   assert.deepEqual(await readState(),edited);
   assert.equal(await page.locator("#edgePalette button").count(),4);
+  await page.locator("#edgeMenu").click();
   await page.locator('#edgePalette button[data-op="-.->"]').click();
+  assert.equal(await page.locator("#edgePanel").isVisible(),false);
   assert.equal(await page.locator('#edgePalette button[data-op="-.->"]').getAttribute("aria-pressed"),"true");
   assert.equal(await page.locator('#edgePalette button[aria-pressed=true]').count(),1);
   const port=page.locator('#canvas [data-node="A"] [data-port-id="e"]');
@@ -142,8 +163,20 @@ try{
   await page.setViewportSize({width:390,height:844});
   const sizes=await typeButtons.evaluateAll(buttons=>buttons.map(button=>({w:button.offsetWidth,h:button.offsetHeight})));
   assert.ok(sizes.every(size=>size.w>=44&&size.h>=44));
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  const compactCanvas=await page.locator("#surface").boundingBox();
+  assert.ok(compactCanvas.width>=370,"mobile canvas must not lose width to a sidebar");
+  await page.locator("#shapeMenu").click();
+  assert.equal(await page.locator("#shapePanel").isVisible(),true);
+  await page.locator("#edgeMenu").click();
+  assert.equal(await page.locator("#shapePanel").isVisible(),false);
+  assert.equal(await page.locator("#edgePanel").isVisible(),true);
+  await page.locator("#edgeMenu").click();
+  await page.locator("#fit").click();
+  assert.ok(await page.locator("#canvas").isVisible());
   assert.equal(await page.locator("#commandBar").count(),0);
   await page.setViewportSize({width:1280,height:800});
+  await page.locator("#zoom").click();
   await page.locator("#mermaidMode").click();
   await source.fill("flowchart TD\n");
   await page.locator("#diagramMode").click();
@@ -164,6 +197,7 @@ try{
   await input.press("Enter");
   const prior=await readState();
   await input.press("Tab");await input.press("Tab");
+  await page.locator("#shapeMenu").click();
   await page.locator('#palette button[data-kind="terminal"]').click();
   assert.equal(await input.getAttribute("placeholder"),"開始・終了");
   await input.fill("終了");
@@ -202,7 +236,44 @@ try{
     await well.click();await input.fill("Next");await input.press("Control+Enter");
     assert.ok((await source.inputValue()).includes(expected));
   }
+  // Context controls must allow the original detailed class editing.
+  await page.locator("#mermaidMode").click();
+  await source.fill(diagrams[1][0]);
+  await page.locator("#diagramMode").click();
+  await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
+  assert.equal(await page.locator("#contextPanel").isVisible(),true);
+  const fullWidth=(await page.locator("#surface").boundingBox()).width;
+  await page.locator("#properties").click();
+  assert.equal(await page.locator("#inspector").isVisible(),true);
+  await page.locator("#label").fill("RenamedClass");
+  await page.locator("#members").fill("+run()\n+stop()");
+  await page.locator("#apply").click();
+  assert.equal(await page.locator("#inspector").isVisible(),false);
+  assert.match(await source.inputValue(),/RenamedClass/);
+  assert.match(await source.inputValue(),/\+stop\(\)/);
+  assert.equal((await page.locator("#surface").boundingBox()).width,fullWidth);
+  const beforeFit=await readState();
+  await page.locator("#fit").click();
+  assert.deepEqual(await readState(),beforeFit);
+  await page.locator("#undo").click();
+  assert.doesNotMatch(await source.inputValue(),/RenamedClass/);
+  // Touch emulation: pinch must change only the viewport, not the document.
+  const touchContext=await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844},serviceWorkers:"allow"});
+  const touchPage=await touchContext.newPage();
+  await touchPage.goto("http://127.0.0.1:8765/");
+  await touchPage.locator("#canvas").waitFor({state:"visible"});
+  const touchState=await touchPage.locator("#source").inputValue();
+  const box=await touchPage.locator("#surface").boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+  const cdp=await touchContext.newCDPSession(touchPage);
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[{x:x-25,y,id:1},{x:x+25,y,id:2}]});
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[{x:x-60,y,id:1},{x:x+60,y,id:2}]});
+  await cdp.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+  assert.ok(parseInt(await touchPage.locator("#zoom").textContent(),10)>100);
+  assert.equal(await touchPage.locator("#source").inputValue(),touchState);
+  assert.equal(await touchPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await touchContext.close();
   assert.deepEqual(errors,[]);
+  console.log("PASS canvas-first layout, context properties, mobile menus, viewport fit, touch pinch and exports");
   console.log("PASS direct draft input, chaining, branch placement, IME, undo/redo and Mermaid sync");
   console.log("PASS source preservation, lazy preview, recovery, GUI edit, mode switch and history");
 }finally{

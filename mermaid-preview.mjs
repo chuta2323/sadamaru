@@ -1,5 +1,5 @@
 /** @file mermaid-preview.mjs @brief Load the bundled renderer on demand inside an isolated iframe. */
-const PREVIEW_URL="./preview.html?v=2.4.0";
+const PREVIEW_URL="./preview.html?v=3.0.0";
 const BUNDLE_URL="./vendor/mermaid-11.16.1/mermaid.min.js";
 const LOAD_TIMEOUT=20000;
 
