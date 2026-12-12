@@ -93,6 +93,7 @@ function persist(){
  */
 function restore(from,to){
   flush();if(!from.length)return;
+  lastTap=null;
   to.push(snapshot());state=project(JSON.parse(from.pop()));lastValidGraph=null;source.value=state.source;selection=null;rebuild();
 }
 /** @brief Build diagram rectangles from persisted or generated positions.
@@ -1013,6 +1014,7 @@ function chooseEdgeOp(op){
  */
 function cycleEdge(reverse){
   if(!graph||mode!=="diagram"||drag||pinch)return;
+  lastTap=null;
   const entries=Object.keys(EDGE_TYPES[graph.type]);
   if(entries.length<2)return;
   const draft=inline?.kind==="draft"||inline?.kind==="message"?inline:null;
