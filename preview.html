@@ -2,7 +2,15 @@
 <!-- @file preview.html @brief Network-isolated Mermaid renderer. -->
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<style>body{margin:0;padding:16px;background:white;color:#222;font:14px system-ui,sans-serif}#diagram{overflow:auto}#diagram svg{max-width:none!important;height:auto}#error{white-space:pre-wrap;color:#a32929}</style></head>
+<style>
+html,body{height:100%;margin:0}
+body{box-sizing:border-box;padding:12px;background:white;color:#222;font:14px system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+#diagram{flex:1;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden}
+#diagram:empty{display:none}
+#diagram>svg{display:block;width:100%!important;height:100%!important;max-width:none!important;max-height:none!important}
+#error{white-space:pre-wrap;color:#a32929;overflow:auto;min-height:0}
+#error:empty{display:none}
+</style></head>
 <body><div id="diagram"></div><div id="error" role="status">Mermaidを読み込み中…</div><script>
 let mermaid=null,latest=0,queue=Promise.resolve(),initializing=false;
 const diagram=document.getElementById("diagram"),error=document.getElementById("error");
@@ -45,7 +53,17 @@ function render(source){
       }
       const result=await mermaid.render("preview"+id,source);
       if(id!==latest)return;
-      diagram.innerHTML=result.svg;error.textContent="";
+      diagram.innerHTML=result.svg;
+      const root=diagram.querySelector("svg");
+      if(root){
+        const box=root.viewBox.baseVal;
+        if(!(box.width>0&&box.height>0)){
+          const bounds=root.getBBox(),pad=8;
+          root.setAttribute("viewBox",[bounds.x-pad,bounds.y-pad,Math.max(1,bounds.width)+2*pad,Math.max(1,bounds.height)+2*pad].join(" "));
+        }
+        root.setAttribute("preserveAspectRatio","xMidYMid meet");
+      }
+      error.textContent="";
     }catch(e){
       if(id===latest){
         diagram.replaceChildren();error.textContent="Mermaid描画エラー: "+e.message;

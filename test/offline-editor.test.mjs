@@ -27,12 +27,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.0.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.0.1")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.0.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.0.1"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.0.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.0.1")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -240,6 +240,48 @@ try{
     await well.click();await input.fill("Next");await input.press("Control+Enter");
     assert.ok((await source.inputValue()).includes(expected));
   }
+  // Tab changes existing shapes, including while editing, without losing links.
+  await page.locator("#mermaidMode").click();
+  await source.fill('flowchart TD\n A["元"]\n B["先"]\n A --> B');
+  await page.locator("#diagramMode").click();
+  await page.locator("#zoom").click();
+  await page.locator('#canvas [data-node="A"]').getByText("元",{exact:true}).click();
+  const beforeTab=await readState();
+  await page.keyboard.press("Tab");
+  assert.match(await source.inputValue(),/A\{"元"\}/);
+  assert.match(await source.inputValue(),/A --> B/);
+  assert.equal(await page.locator('#canvas [data-node="A"] polygon').count(),1);
+  await page.locator("#undo").click();
+  assert.deepEqual(await readState(),beforeTab);
+  await page.locator("#redo").click();
+  await page.locator('#canvas [data-node="A"]').getByText("元",{exact:true}).click();
+  await page.keyboard.press("Shift+Tab");
+  assert.match(await source.inputValue(),/A\["元"\]/);
+  await page.keyboard.press("F2");
+  await input.fill("編集中");
+  await input.press("Tab");
+  assert.equal(await input.inputValue(),"編集中");
+  assert.equal(await input.evaluate(el=>document.activeElement===el),true);
+  await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/A\{"編集中"\}/);
+  // Fit both horizontal and vertical graphs without cropping, including after resize.
+  await page.locator("#mermaidMode").click();
+  for(const direction of ["LR","TD"]){
+    const code="flowchart "+direction+"\n"+Array.from({length:20},(_,i)=>"F"+i+"[Fit"+i+"] --> F"+(i+1)+"[Fit"+(i+1)+"]").join("\n");
+    await source.fill(code);
+    const svg=frame.locator("#diagram > svg");
+    await svg.getByText("Fit20",{exact:true}).first().waitFor({timeout:30000});
+    for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+      await page.setViewportSize(viewport);
+      const fit=()=>svg.evaluate(el=>{
+        const b=el.viewBox.baseVal,m=el.getScreenCTM(),p=el.parentElement.getBoundingClientRect();
+        const a=new DOMPoint(b.x,b.y).matrixTransform(m),z=new DOMPoint(b.x+b.width,b.y+b.height).matrixTransform(m);
+        return a.x>=p.left-1&&a.y>=p.top-1&&z.x<=p.right+1&&z.y<=p.bottom+1&&m.a>0&&Math.abs(m.a-m.d)<.001;
+      });
+      assert.equal(await fit(),true);
+    }
+  }
+  await page.setViewportSize({width:1280,height:800});
   // Context controls must allow the original detailed class editing.
   await page.locator("#mermaidMode").click();
   await source.fill(diagrams[1][0]);

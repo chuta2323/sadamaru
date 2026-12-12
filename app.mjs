@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.0.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=3.0.0";
-import {createPreview} from "./mermaid-preview.mjs?v=3.0.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.0.1";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition} from "./layout.mjs?v=3.0.1";
+import {createPreview} from "./mermaid-preview.mjs?v=3.0.1";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -522,13 +522,53 @@ function startDraft(from=null,kind=null){
   controls();render();reveal(draft.rect);input.focus({preventScroll:true});
   status("status","Enter: 次へ · Shift+Enter: 分岐 · Tab: 図形変更 · Ctrl+Enter: 確定 · Esc: 終了");
 }
-/** @brief Change only the pending node's shape, keeping its typed label.
+/** @brief Cycle a pending node or a selected existing node, retaining its label.
  * @param [in] reverse Cycle backward.
  */
 function cycleDraft(reverse){
-  if(inline?.kind!=="draft")return;
-  const kinds=draftKinds(),next=kinds[(kinds.indexOf(inline.nodeKind)+(reverse?kinds.length-1:1))%kinds.length];
-  changeDraftKind(next);
+  if(!graph||mode!=="diagram"||drag||pinch||inline?.kind==="edge")return;
+  const kinds=draftKinds(),draft=inline?.kind==="draft"?inline:null;
+  const node=selection?.kind==="node"?graph.nodes.find(n=>n.id===selection.id):null;
+  const current=draft?.nodeKind??node?.kind;
+  if(!kinds.includes(current))return;
+  if(kinds.length<2){
+    status("status","この図種で切り替えられる通常図形は1種類です。");return;
+  }
+  const next=kinds[(kinds.indexOf(current)+(reverse?kinds.length-1:1))%kinds.length];
+  if(draft){
+    changeDraftKind(next);
+  }else{
+    changeNodeKind(node.id,next);
+  }
+}
+/** @brief Change an existing node's kind, retaining its ID, label, position and connections.
+ * @param [in] id Node identifier.
+ * @param [in] next New node kind.
+ */
+function changeNodeKind(id,next){
+  const old=rectangles().get(id);
+  if(!old||!draftKinds().includes(next)||old.node.kind===next)return;
+  const ok=edit(g=>{
+    const node=g.nodes.find(n=>n.id===id);
+    node.kind=next;
+    const natural=size(node,g.type),position=state.positions[id];
+    const r={...old,node,w:Math.max(natural.w,position.w??0),h:Math.max(natural.h,position.h??0)};
+    if(g.type==="sequence")return;
+    // Preserve the relative attachment location when outlines use different port names.
+    const before=ports(old);
+    for(const edge of g.edges){
+      const geometry=state.routes[edge.id];
+      if(!geometry)continue;
+      for(const [endpoint,key] of [[edge.from,"fromPort"],[edge.to,"toPort"]]){
+        if(endpoint!==id||!before[geometry[key]])continue;
+        const pt=before[geometry[key]];
+        geometry[key]=nearestPort(r,{x:r.x+(pt.x-old.x)*r.w/old.w,y:r.y+(pt.y-old.y)*r.h/old.h});
+      }
+    }
+  });
+  if(ok){
+    status("status","図形: "+NODE_TYPES[graph.type][next]);
+  }
 }
 /** @brief Switch the pending shape via keyboard or palette without committing its text.
  * @param [in] next Node kind.
@@ -539,6 +579,7 @@ function changeDraftKind(next){
     const candidate={...inline,nodeKind:next};
     candidate.rect=draftRectangle(candidate,NODE_TYPES[graph.type][next]);
     inline=candidate;$("inlineText").placeholder=NODE_TYPES[graph.type][next];render();reveal(candidate.rect);
+    status("status","図形: "+NODE_TYPES[graph.type][next]+" · Tab: 図形変更 · Enter: 次へ");
   }catch(error){
     status("status",error.message,true);
   }
@@ -795,7 +836,7 @@ $("inlineText").addEventListener("keydown",event=>{
   if(event.key==="F2"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
     event.preventDefault();finishInline(true,true);return;
   }
-  if(event.key==="Tab"&&inline?.kind==="draft"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+  if(event.key==="Tab"&&["draft","node"].includes(inline?.kind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();cycleDraft(event.shiftKey);return;
   }
   if(event.key==="Enter"){
@@ -908,6 +949,7 @@ canvas.addEventListener("pointerdown",e=>{
   if(e.button!==0||beginPinch(e)||drag)return;
   const target=e.target;
   finishInline(true);flush();if(!graph)return;
+  canvas.focus({preventScroll:true});
   const matrix=canvas.getScreenCTM().inverse(),p=point(e,matrix);
   const port=target.closest("[data-port]"),node=target.closest("[data-node]")?.dataset.node,edge=target.closest("[data-edge]")?.dataset.edge,label=target.closest("[data-label]")?.dataset.label;
   const resize=target.closest("[data-resize]")?.dataset.resize,bend=target.closest("[data-bend]"),insert=target.closest("[data-insert-bend]");
@@ -1015,6 +1057,9 @@ $("pngCopy").onclick=async()=>{
 document.addEventListener("keydown",e=>{
   if(e.isComposing||e.keyCode===229||e.target.closest("input,textarea,select,dialog")||drag&&e.key!=="Escape")return;
   if(e.key==="Escape"&&closeMenus()){e.preventDefault();return;}
+  if(mode==="diagram"&&graph&&selection?.kind==="node"&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
+    e.preventDefault();cycleDraft(e.shiftKey);return;
+  }
   if(mode==="diagram"&&e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&!e.target.closest("button")){
     e.preventDefault();continueDrawing(e.shiftKey);return;
   }
