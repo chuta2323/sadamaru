@@ -1,7 +1,7 @@
 /** @file layout.mjs @brief Diagram-specific automatic layout and connector geometry. */
 const GRID_SIZE=20;
 const NODE_GAP=40,PORT_CLEARANCE=12,EDGE_SPACING=10;
-const MAX_LANES=8;
+const MAX_LANES=6;
 /** @brief Estimate the width of a single-line label at the canvas font size.
  * @param [in] value Label text.
  * @return Conservative width in drawing units.
@@ -335,6 +335,14 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
     if(cheaper(cost,bestCost)){
       best=points;bestCost=cost;
     }
+  }
+  if(a===b&&fixedStart&&fixedEnd&&fixedStart===fixedEnd){
+    const pair=pairs[0],f=pair.first,vertical=f.x===pair.start.x;
+    const outward=vertical?Math.sign(f.y-pair.start.y):Math.sign(f.x-pair.start.x);
+    const p=vertical?{x:f.x,y:f.y+outward*24}:{x:f.x+outward*24,y:f.y};
+    const q=vertical?{x:p.x+32,y:p.y}:{x:p.x,y:p.y+32};
+    const r=vertical?{x:q.x,y:f.y}:{x:f.x,y:q.y};
+    return simplify([pair.start,f,p,q,r,f,pair.end]);
   }
   for(const pair of pairs){
     const {first:f,last:l}=pair;
