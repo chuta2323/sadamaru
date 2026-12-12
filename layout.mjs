@@ -336,7 +336,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
       best=points;bestCost=cost;
     }
   }
-  if(a===b&&fixedStart&&fixedEnd&&fixedStart===fixedEnd){
+  if(a===b&&fixedStart&&fixedEnd&&fixedStart.x===fixedEnd.x&&fixedStart.y===fixedEnd.y){
     const pair=pairs[0],f=pair.first,vertical=f.x===pair.start.x;
     const outward=vertical?Math.sign(f.y-pair.start.y):Math.sign(f.x-pair.start.x);
     const p=vertical?{x:f.x,y:f.y+outward*24}:{x:f.x+outward*24,y:f.y};
