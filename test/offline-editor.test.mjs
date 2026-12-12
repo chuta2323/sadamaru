@@ -311,10 +311,11 @@ try{
   await source.fill('classDiagram\n class A\n class B\n A --> B : Link');
   await page.locator("#diagramMode").click();await page.locator("#zoom").click();
   await page.locator('#canvas [data-label="e0"] text').click();
-  const edgeBefore=await readState();
+  const edgeBefore=await readState(),nodeGeometry=()=>page.locator("#canvas [data-node]").evaluateAll(nodes=>nodes.map(n=>({id:n.dataset.node,x:n.getBBox().x,y:n.getBBox().y})));
+  const geometryBefore=await nodeGeometry();
   await page.keyboard.press("Tab");assert.match(await source.inputValue(),/A -- B : Link/);
   const edgeAfter=await readState();
-  assert.deepEqual(edgeAfter.routes,edgeBefore.routes);assert.deepEqual(edgeAfter.labels,edgeBefore.labels);assert.deepEqual(edgeAfter.positions,edgeBefore.positions);
+  assert.deepEqual(edgeAfter.routes,edgeBefore.routes);assert.deepEqual(edgeAfter.labels,edgeBefore.labels);assert.deepEqual(await nodeGeometry(),geometryBefore);
   await page.locator("#undo").click();assert.deepEqual(await readState(),edgeBefore);
   await page.locator("#redo").click();assert.deepEqual(await readState(),edgeAfter);
   await page.locator('#canvas [data-label="e0"] text').click();
