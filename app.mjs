@@ -262,7 +262,7 @@ function render(){
     const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
     const map=rectangles(),origin=map.get(inline.from);
     if(origin){
-      const points=route(origin,r,graph.type==="sequence",graph.edges.length,{},[...map.values()],diagramPaths(map).values()).map(p=>p.x+","+p.y).join(" ");
+      const points=route(inline.nodeKind==="start"?r:origin,inline.nodeKind==="start"?origin:r,graph.type==="sequence",graph.edges.length,{},[...map.values()],diagramPaths(map).values()).map(p=>p.x+","+p.y).join(" ");
       ghost.append(svg("polyline",{points,fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5}));
     }
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false));canvas.append(ghost);
@@ -486,11 +486,23 @@ function addNode(kind,location){
     g.nodes.push(node);state.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
   });
 }
-/** @brief Return editable node kinds for the current diagram.
- * @return Node kinds, excluding implicit state pseudonodes.
+/** @brief Return shapes representable by the current Mermaid transition structure.
+ * @param [in] from Draft connection source.
+ * @param [in] id Existing node ID.
+ * @return Available kinds.
  */
-function draftKinds(){
-  return Object.keys(NODE_TYPES[graph.type]).filter(kind=>!["start","end"].includes(kind));
+function draftKinds(from=inline?.kind==="draft"?inline.from:null,id=null){
+  if(graph.type!=="state")return Object.keys(NODE_TYPES[graph.type]);
+  const kinds=["state"],node=graph.nodes.find(n=>n.id===id),origin=graph.nodes.find(n=>n.id===from);
+  for(const kind of ["start","end"]){
+    if(graph.nodes.some(n=>n.kind===kind&&n.id!==id))continue;
+    const incoming=graph.edges.filter(e=>e.to===id),outgoing=graph.edges.filter(e=>e.from===id);
+    const valid=node?(kind==="start"?outgoing.length>0&&!incoming.length:incoming.length>0&&!outgoing.length):origin?.kind==="state";
+    if(valid||node?.kind===kind){
+      kinds.push(kind);
+    }
+  }
+  return kinds;
 }
 /** @brief Calculate the draft geometry without changing the saved diagram.
  * @param [in] draft Pending node.
@@ -500,7 +512,8 @@ function draftKinds(){
 function draftRectangle(draft,label){
   const node={id:"",kind:draft.nodeKind,label,members:[]},dims=size(node,graph.type),map=rectangles();
   const origin=map.get(draft.from)??null,center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
-  const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+60))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,graph.direction,MAX_COORD);
+  const direction=draft.nodeKind==="start"?({TD:"BT",TB:"BT",BT:"TD",LR:"RL",RL:"LR"}[graph.direction]??"BT"):graph.direction;
+  const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+60))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,direction,MAX_COORD);
   if(Math.abs(position.x)>MAX_COORD||Math.abs(position.y)>MAX_COORD)throw Error("配置できる空き領域がありません。");
   return {...position,...dims,node};
 }
@@ -523,7 +536,7 @@ function startDraft(from=null,kind=null){
   const origin=graph.nodes.find(n=>n.id===from);
   if(from&&!origin)return;
   if(origin?.kind==="end"){status("status","終了状態からは接続できません。",true);return;}
-  const kinds=draftKinds(),nodeKind=kinds.includes(kind)?kind:kinds[0],draft={kind:"draft",from,nodeKind,op:edgeOp};
+  const kinds=draftKinds(from),nodeKind=kinds.includes(kind)?kind:kinds[0],draft={kind:"draft",from,nodeKind,op:edgeOp};
   try{
     draft.rect=draftRectangle(draft,NODE_TYPES[graph.type][nodeKind]);
   }catch(error){
@@ -540,12 +553,13 @@ function startDraft(from=null,kind=null){
  */
 function cycleDraft(reverse){
   if(!graph||mode!=="diagram"||drag||pinch||inline?.kind==="edge")return;
-  const kinds=draftKinds(),draft=inline?.kind==="draft"?inline:null;
+  const draft=inline?.kind==="draft"?inline:null;
   const node=selection?.kind==="node"?graph.nodes.find(n=>n.id===selection.id):null;
+  const kinds=draftKinds(draft?.from??null,draft?null:node?.id);
   const current=draft?.nodeKind??node?.kind;
   if(!kinds.includes(current))return;
   if(kinds.length<2){
-    status("status","この図種で切り替えられる通常図形は1種類です。");return;
+    status("status","現在の接続関係で切り替え可能な図形はありません。");return;
   }
   const next=kinds[(kinds.indexOf(current)+(reverse?kinds.length-1:1))%kinds.length];
   if(draft){
@@ -560,9 +574,28 @@ function cycleDraft(reverse){
  */
 function changeNodeKind(id,next){
   const old=rectangles().get(id);
-  if(!old||!draftKinds().includes(next)||old.node.kind===next)return;
+  if(!old||!draftKinds(null,id).includes(next)||old.node.kind===next)return;
   const ok=edit(g=>{
     const node=g.nodes.find(n=>n.id===id);
+    if(g.type==="state"){
+      const newNodeId=next==="state"?newId(g,next):"__"+next;
+      node.id=newNodeId;node.kind=next;node.label=NODE_TYPES.state[next];
+      const dims=size(node,g.type);
+      state.positions[newNodeId]={x:snap(old.x+(old.w-dims.w)/2),y:snap(old.y+(old.h-dims.h)/2)};
+      delete state.positions[id];
+      for(const edge of g.edges){
+        const geometry=state.routes[edge.id];
+        for(const [side,key] of [["from","fromPort"],["to","toPort"]]){
+          if(edge[side]!==id)continue;
+          edge[side]=newNodeId;
+          if(geometry){
+            delete geometry[key];geometry.points=[];
+          }
+        }
+      }
+      selection={kind:"node",id:newNodeId};
+      return;
+    }
     node.kind=next;
     const natural=size(node,g.type),position=state.positions[id];
     const r={...old,node,w:Math.max(natural.w,position.w??0),h:Math.max(natural.h,position.h??0)};
@@ -580,6 +613,9 @@ function changeNodeKind(id,next){
     }
   });
   if(ok){
+    if(graph.type==="state"&&inline?.kind==="node"){
+      inline.id=selection.id;$("inlineText").value=NODE_TYPES.state[next];
+    }
     status("status","図形: "+NODE_TYPES[graph.type][next]);
   }
 }
@@ -605,11 +641,11 @@ function changeDraftKind(next){
  */
 function commitDraft(draft,label){
   return edit(g=>{
-    const r=draftRectangle(draft,label),origin=rectangles().get(draft.from),id=newId(g,draft.nodeKind),node={...r.node,id};
+    const pseudo=["start","end"].includes(draft.nodeKind),r=draftRectangle(draft,pseudo?NODE_TYPES.state[draft.nodeKind]:label),origin=rectangles().get(draft.from),id=newId(g,draft.nodeKind),node={...r.node,id};
     g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
     if(origin){
       const edgeId="e"+g.edges.length;
-      g.edges.push({id:edgeId,from:draft.from,to:id,op:draft.op,label:g.type==="sequence"?"message":""});
+      g.edges.push({id:edgeId,from:draft.nodeKind==="start"?id:draft.from,to:draft.nodeKind==="start"?draft.from:id,op:draft.op,label:g.type==="sequence"?"message":""});
       // Automatically created connectors choose their ports as the drawing changes.
       // Explicit port attachments made by dragging remain fixed.
     }
@@ -640,7 +676,7 @@ function continueDrawing(branch=false){
   }catch(error){
     status("status",error.message,true);return;
   }
-  if(pending&&!$("inlineText").value.trim()){
+  if(pending&&!["start","end"].includes(pending.nodeKind)&&!$("inlineText").value.trim()){
     if(branch){
       finishInline(false);startDraft(from,pending.nodeKind);
     }else{
@@ -649,6 +685,7 @@ function continueDrawing(branch=false){
     return;
   }
   if(!finishInline(true,true))return;
+  if(pending&&["start","end"].includes(pending.nodeKind))return;
   if(!branch){from=selection?.kind==="node"?selection.id:null;}
   const kind=pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
   startDraft(from,kind);
@@ -818,13 +855,13 @@ function finishInline(commit,retry=false){
   let success=true;
   if(commit){
     if(target.kind==="draft"){
-      if(value.trim()){
+      if(["start","end"].includes(target.nodeKind)?retry:!!value.trim()){
         success=commitDraft(target,value.trim());
       }
     }else{
       success=edit(g=>{
         const item=(target.kind==="node"?g.nodes:g.edges).find(n=>n.id===target.id);
-        if(item){item.label=value;}
+        if(item&&!["start","end"].includes(item.kind)){item.label=value;}
       });
     }
   }
