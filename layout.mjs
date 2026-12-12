@@ -213,6 +213,64 @@ function simplify(points){
   }
   return result;
 }
+/** @brief Move a rendered segment or corner without changing unrelated segments or endpoints.
+ * @param [in] path Original rendered polyline.
+ * @param [in] index Segment start index or corner index.
+ * @param [in] segment True for a segment handle, false for a corner handle.
+ * @param [in] dx Horizontal displacement in diagram units.
+ * @param [in] dy Vertical displacement in diagram units.
+ * @param [in] orthogonal Whether to maintain horizontal and vertical legs.
+ * @return Updated complete polyline.
+ */
+export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
+  dx=snap(dx);dy=snap(dy);
+  if(!dx&&!dy)return path;
+  const last=path.length-1;
+  if(segment?index<0||index>=last:index<=0||index>=last)return path;
+  if(!orthogonal){
+    const p=path[index],q=path[index+1],origin=segment?{x:(p.x+q.x)/2,y:(p.y+q.y)/2}:p;
+    const moved={x:origin.x+dx,y:origin.y+dy};
+    const result=path.slice();
+    result.splice(segment?index+1:index,segment?0:1,moved);
+    return result;
+  }
+  const same=(a,b)=>a.x===b.x&&a.y===b.y;
+  const axis=(a,b)=>a.x===b.x?"x":"y";
+  const shift=(p,key,value)=>({...p,[key]:p[key]+value});
+  const lo=segment?index:index-1,hi=segment?index+1:index+1;
+  const a=path[lo],b=path[hi];
+  let moved;
+  if(segment){
+    const key=axis(a,b),delta=key==="x"?dx:dy;
+    if(!delta)return path;
+    moved=[shift(a,key,delta),shift(b,key,delta)];
+  }else{
+    const p=path[index],incoming=axis(a,p),outgoing=axis(p,b);
+    if(incoming===outgoing)return path;
+    moved=[shift(a,incoming,incoming==="x"?dx:dy),{x:p.x+dx,y:p.y+dy},shift(b,outgoing,outgoing==="x"?dx:dy)];
+  }
+  const prefix=path.slice(0,lo),suffix=path.slice(hi+1);
+  // Keep a short original-direction leg at a fixed endpoint before the shifted leg.
+  if(lo===0&&!same(a,moved[0])){
+    const neighbor=path[1],key=axis(a,neighbor)==="x"?"y":"x";
+    const step=Math.sign(neighbor[key]-a[key])*Math.min(20,Math.abs(neighbor[key]-a[key])/3);
+    const stub=shift(a,key,step);
+    prefix.push(a,stub);
+    moved[0]={...moved[0],[key]:stub[key]};
+  }else if(prefix.length&&prefix.at(-1).x!==moved[0].x&&prefix.at(-1).y!==moved[0].y){
+    prefix.push(a);
+  }
+  if(hi===last&&!same(b,moved.at(-1))){
+    const neighbor=path[last-1],key=axis(b,neighbor)==="x"?"y":"x";
+    const step=Math.sign(neighbor[key]-b[key])*Math.min(20,Math.abs(neighbor[key]-b[key])/3);
+    const stub=shift(b,key,step);
+    suffix.unshift(stub,b);
+    moved[moved.length-1]={...moved.at(-1),[key]:stub[key]};
+  }else if(suffix.length&&suffix[0].x!==moved.at(-1).x&&suffix[0].y!==moved.at(-1).y){
+    suffix.unshift(b);
+  }
+  return simplify([...prefix,...moved,...suffix]);
+}
 /** @brief Convert a polyline into axis-aligned segment bounds.
  * @param [in] points Polyline.
  * @return Segment bounds with orientation.
@@ -320,7 +378,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
       }
       result.push(b);
     }
-    return result;
+    return simplify(result);
   }
   const all=Array.from(new Set([a,b,...obstacles])),others=all.filter(r=>r!==a&&r!==b);
   const previous=Array.from(priorPaths).flatMap(segments).filter(s=>s.vertical||s.horizontal);

@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.5";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.5";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.5";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.6";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=3.3.6";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.6";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -269,8 +269,11 @@ function draw(parent,interactive){
     if(interactive){g.append(svg("polyline",{points:coords,fill:"none",stroke:"transparent","stroke-width":16}));}
     g.append(svg("polyline",attrs));content.append(g);
     if(chosen&&!sequence){
-      const manual=geometry.points??[];
-      manual.forEach((p,index)=>handles.push(svg("rect",{x:p.x-4,y:p.y-4,width:8,height:8,fill:"white",stroke:"#f97316",class:"bend-handle","data-bend":e.id,"data-index":index})));
+      points.slice(1,-1).forEach((p,i)=>{
+        const previous=points[i],next=points[i+2];
+        if(geometry.mode!=="straight"&&((previous.x===p.x&&p.x===next.x)||(previous.y===p.y&&p.y===next.y)))return;
+        handles.push(svg("rect",{x:p.x-4,y:p.y-4,width:8,height:8,fill:"white",stroke:"#f97316",class:"bend-handle","data-bend":e.id,"data-index":i+1}));
+      });
       for(let j=1;j<points.length;j++){
         if(Math.hypot(points[j].x-points[j-1].x,points[j].y-points[j-1].y)<24)continue;
         const p={x:(points[j].x+points[j-1].x)/2,y:(points[j].y+points[j-1].y)/2};
@@ -1296,7 +1299,12 @@ canvas.addEventListener("pointerdown",e=>{
   const endpoint=target.closest("[data-reconnect]");
   const before=snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
   if(bend&&e.altKey){
-    const id=bend.dataset.bend,points=[...(state.routes[id]?.points??[])];points.splice(Number(bend.dataset.index),1);setRoute(id,{points});remember(before);render();persist();return;
+    const id=bend.dataset.bend,points=[...(state.routes[id]?.points??[])],corner=diagramPaths(rectangles()).get(id)?.[Number(bend.dataset.index)];
+    const index=points.findIndex(p=>p.x===corner?.x&&p.y===corner?.y);
+    if(index>=0){
+      points.splice(index,1);setRoute(id,{points});remember(before);render();persist();
+    }
+    return;
   }
   if(endpoint){
     const id=endpoint.dataset.reconnect,side=endpoint.dataset.side,points=diagramPaths(rectangles()).get(id);
@@ -1310,13 +1318,10 @@ canvas.addEventListener("pointerdown",e=>{
   }else if(bend||insert){
     const id=bend?.dataset.bend??insert.dataset.insertBend,relation=graph.edges.find(x=>x.id===id),map=rectangles();
     if(!relation)return;
-    let points=[...(state.routes[id]?.points??[])],index=Number((bend??insert).dataset.index);
-    if(insert){
-      if(!points.length){points=diagramPaths(map).get(id).slice(1,-1);}
-      index=Math.min(index,points.length);points.splice(index,0,{x:snap(p.x),y:snap(p.y)});
-    }
-    if(!points[index])return;
-    drag={...common,kind:"bend",id,index,points,origin:points[index]};
+    const path=diagramPaths(map).get(id),index=Number((bend??insert).dataset.index),original=state.routes[id];
+    if(!path?.[index])return;
+    drag={...common,kind:"bend",id,index,path,segment:!!insert,original,
+      fromPort:nearestPort(map.get(relation.from),path[0]),toPort:nearestPort(map.get(relation.to),path.at(-1))};
   }else if(node||edge){
     const id=node??edge,kind=node?"node":"edge";selection={kind,id};
     if(node||label){
@@ -1354,9 +1359,19 @@ canvas.addEventListener("pointermove",e=>{
     if(previous.x===x&&previous.y===y&&previous.w===w&&previous.h===h)return;
     state.positions[drag.id]={x,y,w,h};
   }else if(drag.kind==="bend"){
-    const x=clamp(snap(drag.origin.x+dx)),y=clamp(snap(drag.origin.y+dy)),previous=state.routes[drag.id]?.points?.[drag.index];
-    if(previous?.x===x&&previous?.y===y)return;
-    const points=drag.points.map((q,i)=>i===drag.index?{x,y}:q);setRoute(drag.id,{points});
+    const orthogonal=drag.original?.mode!=="straight";
+    const path=moveRouteHandle(drag.path,drag.index,drag.segment,dx,dy,orthogonal);
+    if(path===drag.path||JSON.stringify(path)===JSON.stringify(drag.path)){
+      if(drag.original){
+        state.routes[drag.id]=drag.original;
+      }else{
+        delete state.routes[drag.id];
+      }
+    }else{
+      const points=path.slice(1,-1);
+      if(points.length>100||points.some(p=>Math.abs(p.x)>MAX_COORD||Math.abs(p.y)>MAX_COORD))return;
+      setRoute(drag.id,{fromPort:drag.fromPort,toPort:drag.toPort,points});
+    }
   }else{
     state.labels[drag.id]={x:clamp(drag.origin.x+dx),y:clamp(drag.origin.y+dy)};
   }

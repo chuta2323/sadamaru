@@ -52,14 +52,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.5")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.6")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.5"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.6"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.5")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.6")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=3.3.5";
+    const path="./icons/icon-"+dimension+".png?v=3.3.6";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -372,6 +372,41 @@ try{
   assert.equal(await page.evaluate(()=>window.__perfGroup===document.querySelector("#canvas > g")),true);
   await page.keyboard.press("Escape");await page.mouse.up();
   assert.doesNotMatch(await source.inputValue(),/PerfA --> PerfA/);
+  // Drag the displayed connector segment, then the actual rendered corner.
+  await page.locator("#mermaidMode").click();
+  await source.fill('flowchart TD\n BendA["A"] --> BendB["B"]');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  const line=page.locator('#canvas .edge[data-edge="e0"] polyline').last();
+  const readLine=()=>line.evaluate(el=>Array.from(el.points,p=>({x:p.x,y:p.y})));
+  const originalLine=await readLine();
+  assert.equal(originalLine.length,2);
+  const lineBox=await line.boundingBox();
+  await page.mouse.click(lineBox.x+lineBox.width/2,lineBox.y+lineBox.height/2);
+  const originalRoute=await readState();
+  const dragHandle=async(selector,dx,dy)=>{
+    const box=await page.locator(selector).boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.down();
+    await page.mouse.move(box.x+box.width/2+dx,box.y+box.height/2+dy,{steps:8});
+    await page.mouse.up();
+  };
+  await dragHandle('[data-insert-bend="e0"][data-index="0"]',60,0);
+  const shiftedLine=await readLine(),shiftedState=await readState();
+  assert.deepEqual(shiftedLine[0],originalLine[0]);
+  assert.deepEqual(shiftedLine.at(-1),originalLine.at(-1));
+  assert.equal(shiftedLine.length,6);
+  assert.ok(shiftedLine.some(p=>p.x===originalLine[0].x+60));
+  assert.deepEqual(shiftedState.routes.e0.points,shiftedLine.slice(1,-1));
+  await dragHandle('[data-bend="e0"][data-index="2"]',40,20);
+  const movedCorner=await readLine(),cornerState=await readState();
+  assert.ok(movedCorner.some(p=>p.x===shiftedLine[2].x+40&&p.y===shiftedLine[2].y+20));
+  assert.deepEqual(movedCorner[0],originalLine[0]);
+  assert.deepEqual(movedCorner.at(-1),originalLine.at(-1));
+  assert.ok(movedCorner.slice(1).every((p,i)=>p.x===movedCorner[i].x||p.y===movedCorner[i].y));
+  assert.equal(cornerState.source,originalRoute.source);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),shiftedState);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),cornerState);
+  await page.reload();assert.deepEqual(await readLine(),movedCorner);
   // Retarget an existing relation without losing its type, label or undo history.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n A["元"]\n B["旧先"]\n C["新先"]\n A -.->|条件| B');

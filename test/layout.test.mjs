@@ -1,7 +1,7 @@
 /** @file layout.test.mjs @brief Regression tests for direct manipulation geometry. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ports,nearestPort,route,snap,nextNodePosition} from "../layout.mjs";
+import {ports,nearestPort,route,snap,nextNodePosition,moveRouteHandle} from "../layout.mjs";
 const a={x:100,y:100,w:140,h:60,node:{kind:"process"}};
 const b={x:400,y:300,w:140,h:60,node:{kind:"decision"}};
 test("rectangle and diamond expose eight outline ports",()=>{
@@ -41,4 +41,24 @@ test("connected node placement respects direction and branches",()=>{
 test("short aligned gaps use a single segment",()=>{
   const c={...a,y:a.y+a.h+10};
   assert.deepEqual(route(a,c,false,0),[ports(a).s,ports(c).n]);
+});
+
+test("segment handles shift the displayed leg without moving its endpoints",()=>{
+  const original=[{x:0,y:0},{x:0,y:120}];
+  assert.deepEqual(moveRouteHandle(original,0,true,60,40),[
+    {x:0,y:0},{x:0,y:20},{x:60,y:20},{x:60,y:100},{x:0,y:100},{x:0,y:120}
+  ]);
+  assert.equal(moveRouteHandle(original,0,true,0,60),original);
+  const bent=[{x:0,y:0},{x:0,y:80},{x:160,y:80},{x:160,y:160}];
+  assert.deepEqual(moveRouteHandle(bent,1,true,20,40),[
+    {x:0,y:0},{x:0,y:120},{x:160,y:120},{x:160,y:160}
+  ]);
+});
+test("corner handles move the actual bend and keep other legs fixed",()=>{
+  const path=[{x:0,y:0},{x:0,y:80},{x:160,y:80},{x:160,y:160},{x:240,y:160}];
+  assert.deepEqual(moveRouteHandle(path,2,false,40,20),[
+    {x:0,y:0},{x:0,y:100},{x:200,y:100},{x:200,y:160},{x:240,y:160}
+  ]);
+  const first=moveRouteHandle(path,1,false,40,20);
+  assert.deepEqual(first,[{x:0,y:0},{x:0,y:20},{x:40,y:20},{x:40,y:100},{x:160,y:100},{x:160,y:160},{x:240,y:160}]);
 });
