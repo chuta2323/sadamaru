@@ -284,6 +284,24 @@ function draw(parent,interactive){
         label.append(grip);
       }
     }
+    // Keep endpoint controls usable even when a short edge's label overlaps its endpoint.
+    const occupied=labels.map(label=>label.getBBox());
+    for(const handle of endpoints){
+      const x=Number(handle.getAttribute("cx")),y=Number(handle.getAttribute("cy")),margin=9;
+      const overlaps=(px,py)=>occupied.some(b=>px>b.x-margin&&px<b.x+b.width+margin&&py>b.y-margin&&py<b.y+b.height+margin);
+      if(!overlaps(x,y))continue;
+      const candidates=[];
+      for(const b of occupied){
+        candidates.push({x:b.x-margin-2,y},{x:b.x+b.width+margin+2,y},{x,y:b.y-margin-2},{x,y:b.y+b.height+margin+2});
+      }
+      candidates.sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y));
+      const free=candidates.find(p=>!overlaps(p.x,p.y));
+      if(free){
+        handle.setAttribute("cx",free.x);handle.setAttribute("cy",free.y);
+        content.insertBefore(svg("line",{x1:x,y1:y,x2:free.x,y2:free.y,stroke:"#f97316","stroke-dasharray":"2 2","pointer-events":"none"}),handle);
+        occupied.push({x:free.x-7,y:free.y-7,width:14,height:14});
+      }
+    }
   }
   return content;
 }
