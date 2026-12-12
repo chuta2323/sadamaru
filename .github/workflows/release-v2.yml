@@ -1,0 +1,75 @@
+# @file release-v2.yml
+# @brief Publish the exact historical v2.0.0 snapshot without deploying it.
+name: Release historical v2.0.0
+on:
+  push:
+    branches:
+      - release/v2.0.0
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: sadamaru-release-v2.0.0
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.ref == 'refs/heads/release/v2.0.0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RELEASE_COMMIT: 4af1a552f3eb9f403364575dd75ceb427bdd63d3
+      RELEASE_TAG: v2.0.0
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 4af1a552f3eb9f403364575dd75ceb427bdd63d3
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify historical source and test
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(cat VERSION)" = "2.0.0"
+          grep -Fq 'style.css?v=2.0.0' index.html
+          grep -Fq 'model.mjs?v=2.0.0' app.mjs
+          grep -Fq 'layout.mjs?v=2.0.0' app.mjs
+          for file in app.mjs model.mjs layout.mjs sw.js legacy/app.mjs legacy/core.mjs legacy/sw.js; do
+            node --check "$file"
+          done
+          node --test test/model.test.mjs legacy/test/core.test.mjs
+      - name: Package deployable files from the original commit
+        run: |
+          set -euo pipefail
+          git archive --format=zip --output="$RUNNER_TEMP/sadamaru-v2.0.0.zip" HEAD .nojekyll LICENSE README.md VERSION index.html style.css app.mjs model.mjs layout.mjs manifest.webmanifest sw.js preview.html icons next legacy/LICENSE legacy/README.md legacy/index.html legacy/style.css legacy/app.mjs legacy/core.mjs legacy/manifest.webmanifest legacy/sw.js legacy/icons
+          unzip -t "$RUNNER_TEMP/sadamaru-v2.0.0.zip"
+          unzip -Z1 "$RUNNER_TEMP/sadamaru-v2.0.0.zip"
+      - name: Create historical GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite."
+            exit 1
+          fi
+          if ref="$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" 2>/dev/null)"; then
+            test "$(jq -r '.object.type' <<<"$ref")" = commit
+            test "$(jq -r '.object.sha' <<<"$ref")" = "$RELEASE_COMMIT"
+          fi
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          Mermaidコードと図形編集の双方向同期を導入した、sadamaru.（当時の名称：modelium.）のメジャーアップデートです。フローチャート・クラス図・ステートマシン図・シーケンス図の基本構文に対応し、高度な構文は元のコードを保持したまま公式プレビューで確認できます。旧版v1.1.1も同梱しています。
+
+          配布用ZIPを解凍し、中身をWebサーバーの公開ディレクトリに配置してください。ビルドは不要です。MIT License同梱。PWAはHTTPSまたはlocalhostで利用でき、初回キャッシュ後は基本構文の作図がオフラインで可能です。Mermaid公式プレビューはCDNを使用するためネット接続が必要です。
+
+          当時のソースコードを変更せず、過去版として公開しています。
+          NOTES
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/sadamaru-v2.0.0.zip" \
+            --target "$RELEASE_COMMIT" \
+            --title "sadamaru. v2.0.0" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --latest=false
+          gh release view "$RELEASE_TAG" --json tagName,name,url,assets,isDraft,isPrerelease,targetCommitish
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq '.object.sha')" = "$RELEASE_COMMIT"
