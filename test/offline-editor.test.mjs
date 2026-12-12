@@ -286,6 +286,31 @@ try{
   assert.equal(await input.evaluate(el=>document.activeElement===el),true);
   await input.press("Control+Enter");
   assert.match(await source.inputValue(),/A\{"編集中"\}/);
+  // Retarget an existing relation without losing its type, label or undo history.
+  await page.locator("#mermaidMode").click();
+  await source.fill('flowchart TD\n A["元"]\n B["旧先"]\n C["新先"]\n A -.->|条件| B');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  await page.locator('#canvas [data-label="e0"]').click();
+  const endpoint=page.locator('#canvas [data-reconnect="e0"][data-side="to"]');
+  const endpointBox=await endpoint.boundingBox(),targetBox=await page.locator('#canvas [data-node="C"] [data-port-id="n"]').boundingBox();
+  const beforeReconnect=await readState();
+  await page.mouse.move(endpointBox.x+endpointBox.width/2,endpointBox.y+endpointBox.height/2);
+  await page.mouse.down();await page.mouse.move(targetBox.x+targetBox.width/2,targetBox.y+targetBox.height/2,{steps:12});await page.mouse.up();
+  assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),beforeReconnect);
+  await page.locator("#redo").click();assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
+  // State drafts cycle through start and end without requiring a text label.
+  await page.locator("#mermaidMode").click();
+  await source.fill('stateDiagram-v2\n state "Ready" as A');
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  await page.locator('#canvas [data-node="A"]').getByText("Ready",{exact:true}).click();
+  await page.keyboard.press("Enter");await input.press("Tab");
+  assert.equal(await input.getAttribute("placeholder"),"開始");
+  await input.press("Enter");assert.match(await source.inputValue(),/\[\*\] --> A/);
+  await page.locator('#canvas [data-node="A"]').getByText("Ready",{exact:true}).click();
+  await page.keyboard.press("Enter");await input.press("Tab");
+  assert.equal(await input.getAttribute("placeholder"),"終了");
+  await input.press("Enter");assert.match(await source.inputValue(),/A --> \[\*\]/);
   // Fit both horizontal and vertical graphs without cropping, including after resize.
   await page.locator("#mermaidMode").click();
   for(const direction of ["LR","TD"]){
