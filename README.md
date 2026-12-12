@@ -6,7 +6,7 @@ Mermaidコードと図を連動して編集できるWebエディタ。
 
 **[> sadamaru. を開く](https://chuta2323.github.io/sadamaru/)**
 
-Ver.3.3.4
+Ver.3.3.5
 
 ## 主な機能
 

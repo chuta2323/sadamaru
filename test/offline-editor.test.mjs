@@ -52,12 +52,21 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.4")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.5")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.4"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.5"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.4")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.5")));
+  for(const dimension of [192,512]){
+    const path="./icons/icon-"+dimension+".png?v=3.3.5";
+    assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
+    const dimensions=await page.evaluate(async path=>{
+      const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
+      const result=[bitmap.width,bitmap.height];bitmap.close();return result;
+    },path);
+    assert.deepEqual(dimensions,[dimension,dimension]);
+  }
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
