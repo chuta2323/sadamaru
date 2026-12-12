@@ -24,3 +24,11 @@ test("isolated state pseudonodes survive Mermaid round trip",()=>{
   assert.equal(graph.nodes.length,2);
   assert.deepEqual(parse(serialize(graph)),graph);
 });
+
+test("large supported diagrams round-trip without losing duplicate relations",()=>{
+  const source="classDiagram\n"+Array.from({length:120},(_,i)=>" class N"+i).join("\n")+"\n"+Array.from({length:400},(_,i)=>" N"+(i%120)+" --> N"+((i+1)%120)+" : same").join("\n");
+  const graph=parse(source);
+  assert.equal(graph.nodes.length,120);
+  assert.equal(graph.edges.length,400);
+  assert.deepEqual(parse(serialize(graph)),graph);
+});

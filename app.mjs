@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.6";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=3.3.6";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.6";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.0.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.0.0";
+import {createPreview} from "./mermaid-preview.mjs?v=4.0.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -66,7 +66,7 @@ function routeMap(value){
  * @return Next project.
  */
 function project(value){
-  if(!value||value.version!==3||typeof value.source!=="string"||value.source.length>MAX_SOURCE)throw Error("Ver.2形式のJSONではありません。Ver.1形式の図面は読み込めません。");
+  if(!value||value.version!==3||typeof value.source!=="string"||value.source.length>MAX_SOURCE)throw Error("対応する図面JSON形式（version: 3）ではありません。");
   return {source:value.source,positions:coordinates(value.positions,true),labels:coordinates(value.labels),routes:routeMap(value.routes)};
 }
 /** @brief Serialize the working state for undo and persistence.
@@ -103,13 +103,14 @@ function rectangles(){
   const key=JSON.stringify(state.positions);
   if(rectangleCache?.graph===graph&&rectangleCache.key===key)return rectangleCache.map;
   // The automatic layout depends only on the immutable parsed graph.
-  const layout=rectangleCache?.graph===graph?rectangleCache.layout:autoLayout(graph),map=new Map();
+  const cached=rectangleCache?.graph===graph?rectangleCache:null;
+  const layout=cached?.layout??autoLayout(graph),dimensions=cached?.dimensions??new Map(graph.nodes.map(n=>[n.id,size(n,graph.type)])),map=new Map();
   for(const n of graph.nodes){
     const p=Object.hasOwn(state.positions,n.id)?state.positions[n.id]:layout.get(n.id);
-    const natural=size(n,graph.type),fixed=["start","end"].includes(n.kind);
+    const natural=dimensions.get(n.id),fixed=["start","end"].includes(n.kind);
     map.set(n.id,{...p,w:fixed?natural.w:Math.max(natural.w,p.w??0),h:fixed||graph.type==="sequence"?natural.h:Math.max(natural.h,p.h??0),node:n,y:graph.type==="sequence"?40:p.y});
   }
-  rectangleCache={graph,key,layout,map};
+  rectangleCache={graph,key,layout,dimensions,map};
   return map;
 }
 /** @brief Draw a label using SVG text, not HTML.
@@ -255,13 +256,18 @@ function diagramPaths(map){
  * @return Drawing content group.
  */
 function draw(parent,interactive){
-  parent.replaceChildren();definitions(parent);
+  const defs=interactive?parent.querySelector(":scope > defs"):null;
+  if(defs){
+    while(parent.lastChild!==defs){parent.lastChild.remove();}
+  }else{
+    parent.replaceChildren();definitions(parent);
+  }
   const content=svg("g"),map=rectangles(),sequence=graph.type==="sequence";
   if(sequence){
     for(const r of map.values()){content.append(svg("line",{x1:r.x+r.w/2,x2:r.x+r.w/2,y1:r.y+r.h,y2:Math.max(220,190+graph.edges.length*60),stroke:"#777","stroke-dasharray":"6 4"}));}
   }
   const labels=[],handles=[],endpoints=[],paths=diagramPaths(map);
-  graph.edges.forEach((e,i)=>{
+  graph.edges.forEach(e=>{
     const a=map.get(e.from),b=map.get(e.to);if(!a||!b)return;
     const geometry=state.routes[e.id]??{},points=paths.get(e.id),coords=points.map(p=>p.x+","+p.y).join(" "),chosen=interactive&&selection?.kind==="edge"&&selection.id===e.id;
     const attrs={points:coords,...edgeAppearance(e.op,"",chosen?"#f97316":"#333",chosen)};
@@ -351,6 +357,10 @@ function render(){
   dragPreview=null;
   if(!graph||mode!=="diagram"){positionDrawingControls();return;}
   draw(canvas,true);
+  if(drag?.kind==="label"){
+    drag.labelGraphic=canvas.querySelector('[data-label="'+drag.id+'"]');
+    drag.labelPaintOrigin=state.labels[drag.id]??{x:0,y:0};
+  }
   if(inline?.kind==="message"){
     const points=messagePath(inline);
     if(points){
@@ -386,6 +396,9 @@ function scheduleDragPaint(){
     }else if(dragPreview&&(drag.kind==="connect"||drag.kind==="reconnect")){
       const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
       if(p){dragPreview.setAttribute("points",p.x+","+p.y+" "+drag.end.x+","+drag.end.y);}
+    }else if(drag.kind==="label"&&drag.labelGraphic){
+      const p=state.labels[drag.id],origin=drag.labelPaintOrigin;
+      drag.labelGraphic.setAttribute("transform","translate("+(p.x-origin.x)+" "+(p.y-origin.y)+")");
     }else{
       render();
     }
@@ -404,7 +417,7 @@ function zoomAt(scale,x=surface.clientWidth/2,y=surface.clientHeight/2){
 /** @brief Synchronize editing affordances and current selection.
  */
 function controls(){
-  const editable=!!graph,type=detectType(state.source);
+  const editable=!!graph,type=graph?.type??detectType(state.source);
   for(const button of $("diagramTypes").querySelectorAll("button")){
     button.setAttribute("aria-pressed",String(button.dataset.type===type));
   }
@@ -434,11 +447,14 @@ function controls(){
   }
   positionDrawingControls();
 }
-/** @brief Reparse without dropping unsupported Mermaid constructs.
+/** @brief Refresh the editor without dropping unsupported Mermaid constructs.
+ * @param [in] parsed Already validated graph, or null to parse the source.
+ * @param [in] parseError Already detected parse error, if any.
  */
-function rebuild(){
+function rebuild(parsed=null,parseError=null){
   try{
-    graph=parse(state.source);
+    if(parseError)throw parseError;
+    graph=parsed??parse(state.source);
     if(graph.type!=="flow"||!graph.nodes.length){lastFlowKind=null;}
     lastValidGraph=graph;
     if(selection&&!(selection.kind==="node"?graph.nodes:graph.edges).some(n=>n.id===selection.id)){selection=null;}
@@ -452,6 +468,26 @@ function rebuild(){
   controls();persist();
   if(mode==="mermaid"){official.render(state.source);}
 }
+/** @brief Transfer geometry to unchanged relations in source order, including duplicates.
+ * @param [in] old Previous parsed graph.
+ * @param [in] next New parsed graph.
+ */
+function remapRelations(old,next){
+  const key=e=>JSON.stringify([e.from,e.to,e.op,e.label]),buckets=new Map();
+  for(const edge of old.edges){
+    const id=key(edge);
+    if(!buckets.has(id)){buckets.set(id,{edges:[],index:0});}
+    buckets.get(id).edges.push(edge);
+  }
+  const labels=Object.create(null),routes=Object.create(null);
+  for(const edge of next.edges){
+    const bucket=buckets.get(key(edge)),match=bucket?.edges[bucket.index++];
+    if(!match)continue;
+    if(Object.hasOwn(state.labels,match.id)){labels[edge.id]=state.labels[match.id];}
+    if(Object.hasOwn(state.routes,match.id)){routes[edge.id]=state.routes[match.id];}
+  }
+  state.labels=labels;state.routes=routes;
+}
 /** @brief Commit pending text editing before another operation.
  */
 function flush(){
@@ -462,12 +498,21 @@ function flush(){
   state.source=source.value;
   if(oldType&&newType&&oldType!==newType){state.positions=Object.create(null);state.labels=Object.create(null);state.routes=Object.create(null);}
   // Edge IDs are positional in Mermaid; retain offsets only for unchanged relations.
+  let next=null,parseError=null;
   try{
-    const next=parse(state.source),old=lastValidGraph;
-    if(old&&old.type===next.type){const mapped=Object.create(null),geometry=Object.create(null),used=new Set();for(const e of next.edges){const match=old.edges.find(x=>!used.has(x.id)&&x.from===e.from&&x.to===e.to&&x.op===e.op&&x.label===e.label);if(match){used.add(match.id);if(Object.hasOwn(state.labels,match.id)){mapped[e.id]=state.labels[match.id];}if(Object.hasOwn(state.routes,match.id)){geometry[e.id]=state.routes[match.id];}}}state.labels=mapped;state.routes=geometry;}
-    else{state.labels=Object.create(null);state.routes=Object.create(null);}
-  }catch{}
-  remember(before);rebuild();
+    next=parse(state.source);
+  }catch(error){
+    parseError=error;
+  }
+  if(next){
+    const old=lastValidGraph;
+    if(old&&old.type===next.type){
+      remapRelations(old,next);
+    }else{
+      state.labels=Object.create(null);state.routes=Object.create(null);
+    }
+  }
+  remember(before);rebuild(next,parseError);
 }
 /** @brief Apply a GUI operation transactionally and serialize its supported model.
  * @param [in] change Model mutation.
@@ -482,7 +527,7 @@ function edit(change){
     change(next);
     const code=serialize(next);const parsed=parse(code);
     if(parsed.nodes.length!==next.nodes.length||parsed.edges.length!==next.edges.length){throw Error("Mermaidに変換できない図形・接続があります。");}
-    state.source=code;source.value=code;remember(before);rebuild();return true;
+    state.source=code;source.value=code;remember(before);rebuild(parsed);return true;
   }catch(error){
     state=project(JSON.parse(before));selection=previousSelection;source.value=state.source;rebuild();status("status",error.message,true);return false;
   }

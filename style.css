@@ -45,7 +45,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 #invalidDrawing{padding:24px;color:#555;text-align:center;font-size:13px}
 #nodeWell{position:absolute;z-index:3;width:32px;height:32px;padding:0;display:grid;place-items:center;border-radius:50%;background:white;color:#c85b0c;border:1.5px solid #f97316;font-size:22px;line-height:1;touch-action:manipulation}
 #nodeWell:hover{background:#ffedd5;color:#a34108}
-.menu,.context-panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 5px 22px #0005;padding:4px}
+.menu{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 5px 22px #0005;padding:4px}
 .menu{position:absolute;z-index:8;max-width:calc(100% - 12px)}
 .export-panel{right:0;top:calc(100% + 6px);width:200px;max-width:calc(100vw - 16px);z-index:20;display:flex;flex-direction:column;align-items:stretch}
 .export-panel button{justify-content:flex-start;text-align:left;min-height:44px;border:0;background:transparent}
@@ -57,7 +57,7 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 #palette button{cursor:grab}
 #palette svg{width:44px;height:29px;pointer-events:none}
 #edgePalette svg{width:60px;max-width:100%;height:26px;pointer-events:none}
-.context-panel{display:flex;align-items:center;gap:1px;flex-shrink:0;border:0;box-shadow:none;padding:0;background:transparent}
+.context-panel{display:flex;align-items:center;gap:1px;flex-shrink:0}
 #contextPanel[hidden]{display:flex!important;visibility:hidden;pointer-events:none}
 .workspace-bar{flex-wrap:wrap}
 #messageTarget{position:absolute;z-index:2;color-scheme:light;background:white;color:#222;border:1px solid var(--signal);font-size:16px;padding:6px;max-width:100%}
@@ -99,7 +99,6 @@ dialog::backdrop{background:#0008}
   #source{font-size:16px;padding:8px}
   .palette{grid-template-columns:repeat(3,minmax(64px,78px))}
   footer{padding:5px 2px;gap:4px;flex-wrap:wrap;font-size:10px}
-  footer>span:first-child{display:none}
   #status{text-align:left;font-size:11px}
 }
 @media(max-height:480px){header{padding-block:4px}.wrap{padding-top:2px}.drawing-head,.workspace-bar{padding-block:0}footer{padding-block:2px}}

@@ -46,20 +46,22 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.0\.0/);
+  assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
   await page.reload();
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.6")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.0.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.6"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.0.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.6")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.0.0")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=3.3.6";
+    const path="./icons/icon-"+dimension+".png?v=4.0.0";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -345,7 +347,12 @@ try{
   await grip.waitFor({state:"visible"});
   const beforeLabel=await readState(),gripBox=await grip.boundingBox();
   await page.mouse.move(gripBox.x+gripBox.width/2,gripBox.y+gripBox.height/2);
-  await page.mouse.down();await page.mouse.move(gripBox.x+gripBox.width/2+50,gripBox.y+gripBox.height/2-30,{steps:8});await page.mouse.up();
+  await page.mouse.down();
+  await page.evaluate(()=>{window.__labelDragGroup=document.querySelector("#canvas > g");});
+  await page.mouse.move(gripBox.x+gripBox.width/2+50,gripBox.y+gripBox.height/2-30,{steps:8});
+  await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+  assert.equal(await page.evaluate(()=>window.__labelDragGroup===document.querySelector("#canvas > g")),true);
+  await page.mouse.up();
   const movedLabel=await readState();
   assert.deepEqual(movedLabel.labels.e0,{x:50,y:-30});
   assert.deepEqual(movedLabel.routes,beforeLabel.routes);assert.equal(movedLabel.source,beforeLabel.source);

@@ -6,6 +6,16 @@ const ID="[A-Za-z_][A-Za-z0-9_]*";
 const VALID_ID=new RegExp("^"+ID+"$");
 const HEADERS={flow:/^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)$/i,class:/^classDiagram$/,state:/^stateDiagram(?:-v2)?$/,sequence:/^sequenceDiagram$/};
 const MAX_SOURCE=100000,MAX_NODES=250,MAX_EDGES=600;
+const FLOW_NODE_PATTERN=new RegExp("^("+ID+")(.*)$");
+const CLASS_PATTERN=new RegExp("^class\\s+("+ID+")(?:\\s*\\[\"([^\"]*)\"\\])?\\s*(\\{)?$");
+const FIELD_PATTERN=new RegExp("^("+ID+")\\s*:\\s*(.+)$");
+const STATE_PATTERN=new RegExp('^state\\s+"([^"]+)"\\s+as\\s+('+ID+')$');
+const SEQUENCE_PATTERN=new RegExp("^(participant|actor)\\s+("+ID+")(?:\\s+as\\s+(.+))?$");
+const EDGE_PATTERNS=Object.fromEntries(["class","state","sequence"].map(type=>{
+  const ops=Object.keys(EDGE_TYPES[type]).sort((a,b)=>b.length-a.length).map(x=>x.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&")).join("|");
+  const token=type==="state"?ID+"|\\[\\*\\]":ID;
+  return [type,new RegExp("^("+token+")\\s*("+ops+")\\s*("+token+")(?:\\s*:\\s*(.*))?$")];
+}));
 /** @brief Identify a supported header, including sources with frontmatter.
  * @param [in] source Mermaid text.
  * @return Diagram type or null.
@@ -42,7 +52,7 @@ function label(raw){
  * @return Node descriptor.
  */
 function flowNode(raw){
-  const m=raw.trim().match(new RegExp("^("+ID+")(.*)$"));
+  const m=raw.trim().match(FLOW_NODE_PATTERN);
   if(!m)throw Error("未対応の図形ID");
   if(!m[2])return {id:m[1]};
   for(const [kind,re] of [["terminal",/^\(\[(.+)\]\)$/],["decision",/^\{(.+)\}$/],["io",/^\[\/(.+)\/\]$/],["process",/^\[(.+)\]$/]]){
@@ -65,9 +75,7 @@ function edgeParts(type,line){
     const m=line.match(/^(.*?)\s*(-->|---|-.->|==>)\s*(?:\|([^|]*)\|\s*)?(.+)$/);
     return m?{a:flowNode(m[1]),b:flowNode(m[4]),op:m[2],label:label(m[3]??"")}:null;
   }
-  const ops=Object.keys(EDGE_TYPES[type]).sort((a,b)=>b.length-a.length).map(x=>x.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&")).join("|");
-  const token=type==="state"?ID+"|\\[\\*\\]":ID;
-  const m=line.match(new RegExp("^("+token+")\\s*("+ops+")\\s*("+token+")(?:\\s*:\\s*(.*))?$"));
+  const m=line.match(EDGE_PATTERNS[type]);
   if(!m)return null;
   if(type==="sequence"&&(m[4]===undefined||!m[4].trim()))throw Error("空メッセージはコード専用です。");
   return {a:{id:m[1]==="[*]"?"__start":m[1]},b:{id:m[3]==="[*]"?"__end":m[3]},op:m[2],label:text(m[4]??"")};
@@ -122,17 +130,17 @@ export function parse(source){
         graph.direction=line.split(" ")[1];continue;
       }
       if(type==="class"){
-        const m=line.match(new RegExp("^class\\s+("+ID+")(?:\\s*\\[\"([^\"]*)\"\\])?\\s*(\\{)?$"));
+        const m=line.match(CLASS_PATTERN);
         if(m){const n=ensure({id:m[1],kind:"class",label:label(m[2]??m[1])});if(m[3]){member=n;}continue;}
-        const field=line.match(new RegExp("^("+ID+")\\s*:\\s*(.+)$"));
+        const field=line.match(FIELD_PATTERN);
         if(field){ensure({id:field[1]}).members.push(text(field[2]));continue;}
       }
       if(type==="state"){
-        const m=line.match(new RegExp('^state\\s+"([^"]+)"\\s+as\\s+('+ID+')$'));
+        const m=line.match(STATE_PATTERN);
         if(m){ensure({id:m[2],kind:"state",label:label(m[1])});continue;}
       }
       if(type==="sequence"){
-        const m=line.match(new RegExp("^(participant|actor)\\s+("+ID+")(?:\\s+as\\s+(.+))?$"));
+        const m=line.match(SEQUENCE_PATTERN);
         if(m){ensure({id:m[2],kind:m[1],label:text(m[3]??m[2])});continue;}
       }
       const edge=edgeParts(type,line);

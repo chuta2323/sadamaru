@@ -7,8 +7,15 @@ const MAX_LANES=6;
  * @return Conservative width in drawing units.
  */
 function labelWidth(value){
-  return [...value].reduce((w,c)=>w+(/[\x00-\x7f]/.test(c)?(/[MW@%]/.test(c)?13:9):14),0);
+  let width=0;
+  for(const c of value){width+=characterWidth(c);}
+  return width;
 }
+/** @brief Estimate the width of one Unicode code point.
+ * @param [in] c Character.
+ * @return Width in drawing units.
+ */
+function characterWidth(c){return c.codePointAt(0)<128?("MW@%".includes(c)?13:9):14;}
 /** @brief Wrap a flow label to fit the actual shape width without changing its text.
  * @param [in] label Single-line source label.
  * @param [in] kind Flow shape.
@@ -20,7 +27,7 @@ export function flowLines(label,kind,width=160){
   const lines=[];
   let line="",widthUsed=0;
   for(const character of label){
-    const next=labelWidth(character);
+    const next=characterWidth(character);
     if(line&&widthUsed+next>available){
       lines.push(line);line="";widthUsed=0;
     }
@@ -237,7 +244,7 @@ export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
   const same=(a,b)=>a.x===b.x&&a.y===b.y;
   const axis=(a,b)=>a.x===b.x?"x":"y";
   const shift=(p,key,value)=>({...p,[key]:p[key]+value});
-  const lo=segment?index:index-1,hi=segment?index+1:index+1;
+  const lo=segment?index:index-1,hi=index+1;
   const a=path[lo],b=path[hi];
   let moved;
   if(segment){
@@ -396,7 +403,24 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
     if(c.parallel||c.crossings)continue;
     return [start,end];
   }
-  const seen=new Map();
+  const seen=new Map(),segmentCosts=new Map();
+  /**
+   * @brief Reuse obstacle and connector scores for repeated candidate segments.
+   * @param [in] s Segment bounds.
+   * @return Segment cost (node hits, lazily computed line conflicts).
+   */
+  function segmentCost(s){
+    const key=s.left+","+s.top+","+s.right+","+s.bottom;
+    let cost=segmentCosts.get(key);
+    if(!cost){
+      let hits=0;
+      for(const r of others){
+        if(penetrates(s,r,EDGE_SPACING)){hits++;}
+      }
+      cost={hits,conflict:null};segmentCosts.set(key,cost);
+    }
+    return cost;
+  }
   /**
    * @brief Evaluate one orthogonal candidate using node conflicts, line conflicts, bends and distance.
    * @param [in] pair Endpoint and escape-point pair.
@@ -423,17 +447,14 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
       }
     }
     if(bestCost&&hits>bestCost[0])return;
+    const costs=[];
     for(const s of lines){
-      for(const r of others){
-        if(penetrates(s,r,EDGE_SPACING)){
-          hits++;
-          if(bestCost&&hits>bestCost[0])return;
-        }
-      }
+      const cost=segmentCost(s);costs.push(cost);hits+=cost.hits;
+      if(bestCost&&hits>bestCost[0])return;
     }
     let parallel=0,crossings=0,length=0;
-    for(const s of lines){
-      const c=conflicts(s,previous);parallel+=c.parallel;crossings+=c.crossings;
+    for(const [i,s] of lines.entries()){
+      const c=costs[i].conflict??(costs[i].conflict=conflicts(s,previous));parallel+=c.parallel;crossings+=c.crossings;
       if(bestCost&&hits===bestCost[0]&&parallel+crossings>bestCost[1])return;
       length+=s.right-s.left+s.bottom-s.top;
     }

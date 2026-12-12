@@ -30,3 +30,21 @@ jobs:
           for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8765/ > /dev/null && break; sleep 1; done
           curl --fail --silent http://127.0.0.1:8765/ > /dev/null
           node test/offline-editor.test.mjs
+  release-v4:
+    if: github.ref == 'refs/heads/main'
+    needs: browser
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified v4.0.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(cat VERSION)" = "4.0.0" || exit 0
+          if gh release view v4.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v4.0.0 already exists; leaving it unchanged."
+            exit 0
+          fi
+          gh release create v4.0.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "> sadamaru. v4.0.0" --notes "Stability and performance release: cached connector scoring, fewer Mermaid parses and SVG redraws, cleanup and regression tests. Existing JSON version 3 and local storage are preserved."
