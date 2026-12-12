@@ -15,7 +15,7 @@ assert.ok(detour.slice(1).every((p,i)=>p.x===detour[i].x||p.y===detour[i].y));
 assert.notDeepEqual(route(a,b,false,1,{},[a,b,obstacle],[detour]),detour);
 const fixed=route(a,b,false,0,{fromPort:"s",toPort:"n"},[a,b,obstacle]);
 assert.deepEqual(fixed[0],{x:60,y:40});assert.deepEqual(fixed.at(-1),{x:60,y:160});
-const manual={x:200,y:100};assert.deepEqual(route(a,b,false,0,{fromPort:"s",toPort:"n",points:[manual]}),[{x:60,y:40},manual,{x:60,y:160}]);
+const manual={x:200,y:100};const bent=route(a,b,false,0,{fromPort:"s",toPort:"n",points:[manual]});assert.ok(bent.some(p=>p.x===manual.x&&p.y===manual.y));assert.ok(bent.slice(1).every((p,i)=>p.x===bent[i].x||p.y===bent[i].y));
 const loop=route(a,a,false,0,{fromPort:"e",toPort:"e"});assert.ok(new Set(loop.map(p=>p.y)).size>1&&new Set(loop.map(p=>p.x)).size>2);
 const layout=autoLayout({type:"flow",direction:"TD",nodes:[{id:"A",kind:"process",label:"A"},{id:"B",kind:"decision",label:"B"}],edges:[{from:"A",to:"B"}]});assert.equal(layout.get("A").x,layout.get("B").x);
 const longLabel="長い条件判定の文章を横幅を変えずに折り返す";
@@ -52,12 +52,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.3.2")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.3")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.3.2"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.3"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.2")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.3")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -345,6 +345,14 @@ try{
   assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
   await page.locator("#undo").click();assert.deepEqual(await readState(),beforeReconnect);
   await page.locator("#redo").click();assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
+  // Start with a pseudonode on an empty state diagram.
+  await page.locator("#mermaidMode").click();await source.fill("stateDiagram-v2\n");
+  await page.locator("#diagramMode").click();await well.click();
+  await input.press("Tab");assert.equal(await input.getAttribute("placeholder"),"開始");
+  await input.press("Enter");assert.match(await source.inputValue(),/%% sadamaru: start/);
+  assert.equal(await input.getAttribute("placeholder"),"状態");
+  await input.fill("First");await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/\[\*\] --> N1/);
   // State drafts cycle through start and end without requiring a text label.
   await page.locator("#mermaidMode").click();
   await source.fill('stateDiagram-v2\n state "Ready" as A');
@@ -372,6 +380,18 @@ try{
   assert.match(await source.inputValue(),/B->>A: response/);
   const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#contextPanel").boundingBox();
   assert.ok(panelBox.y+panelBox.height<=surfaceBox.y);
+  // Add further lifelines from a selected message and from an active message draft.
+  await page.locator('#canvas [data-label="e2"] text').click();
+  await page.keyboard.press("Shift+Enter");await input.press("Tab");
+  assert.equal(await input.getAttribute("placeholder"),"アクター");
+  await input.fill("Third");await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/actor N1 as Third/);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Enter");
+  await input.fill("Fourth");await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/participant N2 as Fourth/);
+  assert.equal(await page.locator("#canvas [data-node]").count(),4);
+  assert.equal(await page.locator("#canvas [data-edge]").count(),3);
   // Fit both horizontal and vertical graphs without cropping, including after resize.
   await page.locator("#mermaidMode").click();
   for(const direction of ["LR","TD"]){

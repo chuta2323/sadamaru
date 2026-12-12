@@ -309,7 +309,18 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
   const fixedStart=ap[geometry.fromPort],fixedEnd=bp[geometry.toPort];
   if(geometry.points?.length||(geometry.mode==="straight"&&a!==b)){
     const start=fixedStart??ap[nearestPort(a,{x:bx,y:by})],end=fixedEnd??bp[nearestPort(b,{x:ax,y:ay})];
-    return geometry.points?.length?[start,...geometry.points,end]:[start,end];
+    if(!geometry.points?.length)return [start,end];
+    const anchors=[start,...geometry.points,end];
+    if(geometry.mode==="straight")return anchors;
+    const result=[start];
+    for(let i=1;i<anchors.length;i++){
+      const a=anchors[i-1],b=anchors[i];
+      if(a.x!==b.x&&a.y!==b.y){
+        result.push({x:b.x,y:a.y});
+      }
+      result.push(b);
+    }
+    return result;
   }
   const all=Array.from(new Set([a,b,...obstacles])),others=all.filter(r=>r!==a&&r!==b);
   const previous=Array.from(priorPaths).flatMap(segments).filter(s=>s.vertical||s.horizontal);
@@ -317,6 +328,16 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
   const pairs=starts.flatMap(start=>ends.map(end=>({start,end,first:escapePort(a,start),last:escapePort(b,end)})));
   pairs.sort((p,q)=>Math.abs(p.start.x-p.end.x)+Math.abs(p.start.y-p.end.y)-Math.abs(q.start.x-q.end.x)-Math.abs(q.start.y-q.end.y));
   let best=null,bestCost=null;
+  for(const {start,end,first,last} of pairs){
+    if(a===b||(start.x!==end.x&&start.y!==end.y))continue;
+    const dx=end.x-start.x,dy=end.y-start.y;
+    if(!(dx||dy)||(first.x-start.x)*dx+(first.y-start.y)*dy<=0||(last.x-end.x)*dx+(last.y-end.y)*dy>=0)continue;
+    const lines=segments([start,end]),s=lines[0];
+    if(others.some(r=>penetrates(s,r,EDGE_SPACING)))continue;
+    const c=conflicts(s,previous);
+    if(c.parallel||c.crossings)continue;
+    return [start,end];
+  }
   const seen=new Map();
   /**
    * @brief Evaluate one orthogonal candidate using node conflicts, line conflicts, bends and distance.

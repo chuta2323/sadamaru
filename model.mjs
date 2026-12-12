@@ -101,7 +101,12 @@ export function parse(source){
     if(!line)continue;
     try{
       if(line.startsWith("%%")&&!line.startsWith("%%{")){
-        graph.comments.push(line);continue;
+        if(type==="state"&&/^%% sadamaru: (start|end)$/.test(line)){
+          ensure({id:"__"+line.split(" ").at(-1)});
+        }else{
+          graph.comments.push(line);
+        }
+        continue;
       }
       if(!header){
         if(!HEADERS[type].test(line))throw Error("拡張設定はコード専用です。");
@@ -164,7 +169,11 @@ export function serialize(graph){
       out.push("  class "+n.id+(name===n.id?"":"["+q+"]"));
       for(const m of n.members){out.push("  "+n.id+" : "+text(m));}
     }else if(type==="state"){
-      if(n.kind==="state"){out.push("  state "+q+" as "+n.id);}
+      if(n.kind==="state"){
+        out.push("  state "+q+" as "+n.id);
+      }else if(!graph.edges.some(e=>e.from===n.id||e.to===n.id)){
+        out.push("  %% sadamaru: "+n.kind);
+      }
     }else if(type==="sequence"){
       out.push("  "+n.kind+" "+n.id+(name===n.id?"":" as "+name));
     }

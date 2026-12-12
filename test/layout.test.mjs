@@ -18,7 +18,9 @@ test("fixed endpoints follow the node outline",()=>{
 });
 test("straight and manually bent routes preserve endpoints",()=>{
   assert.equal(route(a,b,false,0,{mode:"straight"}).length,2);
-  assert.deepEqual(route(a,b,false,0,{fromPort:"e",toPort:"v0",points:[{x:320,y:200}]})[1],{x:320,y:200});
+  const points=route(a,b,false,0,{fromPort:"e",toPort:"v0",points:[{x:320,y:200}]});
+  assert.ok(points.some(p=>p.x===320&&p.y===200));
+  assert.ok(points.slice(1).every((p,i)=>p.x===points[i].x||p.y===points[i].y));
 });
 test("sequence messages retain ordered horizontal positions",()=>{
   assert.equal(route(a,b,true,2,{points:[{x:0,y:0}]})[0].y,270);
@@ -34,4 +36,9 @@ test("connected node placement respects direction and branches",()=>{
   assert.deepEqual(nextNodePosition(dims,[source,{x:100,y:200,w:140,h:60}],source,center,"TD",12000),{x:280,y:200});
   assert.deepEqual(nextNodePosition(dims,[],null,center,"TD",12000),{x:100,y:100});
   assert.throws(()=>nextNodePosition(dims,[{x:0,y:0,w:140,h:60}],null,{x:70,y:30},"TD",20));
+});
+
+test("short aligned gaps use a single segment",()=>{
+  const c={...a,y:a.y+a.h+10};
+  assert.deepEqual(route(a,c,false,0),[ports(a).s,ports(c).n]);
 });

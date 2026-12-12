@@ -18,3 +18,9 @@ test("frontmatter is detectable but not GUI-editable",()=>{const s="---\nconfig:
 test("reserved object keys and chained edges are not accepted by graphical parser",()=>{assert.throws(()=>parse("flowchart TD\n__proto__[A]"));assert.throws(()=>parse("flowchart TD\nA --> B --> C"));});
 test("empty sequence messages remain source-only",()=>{assert.throws(()=>parse("sequenceDiagram\nA->>B:"));});
 
+
+test("isolated state pseudonodes survive Mermaid round trip",()=>{
+  const graph=parse("stateDiagram-v2\n %% sadamaru: start\n %% sadamaru: end");
+  assert.equal(graph.nodes.length,2);
+  assert.deepEqual(parse(serialize(graph)),graph);
+});

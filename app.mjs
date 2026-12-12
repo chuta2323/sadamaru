@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.2";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.2";
-import {createPreview} from "./mermaid-preview.mjs?v=3.3.2";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.3";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.3";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.3";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -220,7 +220,7 @@ function diagramPaths(map){
     if(!a||!b)continue;
     const geometry=state.routes[e.id]??{};
     let points=route(a,b,sequence,i,geometry,obstacles,paths.values());
-    if(graph.type==="flow"&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
+    if(graph.type==="flow"&&points.length>2&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
       const split=(counts.get(e.from)??0)>=3;
       const candidates=[...new Set([...(incoming.get(e.to)??[]),...(split?outgoing.get(e.from)??[]:[])])].sort((a,b)=>a-b);
       for(const index of candidates){
@@ -512,9 +512,6 @@ function reconnect(id,side,hit){
   edit(g=>{
     const relation=g.edges.find(e=>e.id===id);
     relation.from=from;relation.to=to;
-    if(g.type==="state"){
-      g.nodes=g.nodes.filter(n=>!["start","end"].includes(n.kind)||g.edges.some(e=>e.from===n.id||e.to===n.id));
-    }
     if(g.type!=="sequence"){
       setRoute(id,{[key]:hit.port,points:[]});
     }
@@ -614,8 +611,10 @@ function addNode(kind,location){
   edit(g=>{
     const id=newId(g,kind),node={id,kind,label:NODE_TYPES[g.type][kind],members:[]};
     if(["start","end"].includes(kind)){
-      const other=g.nodes.find(n=>n.kind==="state");if(!other)throw Error("先に状態を追加してください。");
-      g.edges.push({id:"e"+g.edges.length,from:kind==="start"?id:other.id,to:kind==="start"?other.id:id,op:"-->",label:""});
+      const other=g.nodes.find(n=>n.kind==="state");
+      if(other){
+        g.edges.push({id:"e"+g.edges.length,from:kind==="start"?id:other.id,to:kind==="start"?other.id:id,op:"-->",label:""});
+      }
     }
     const dims=size(node,g.type),map=rectangles();
     let x=snap((location?.x??view.x+surface.clientWidth/(2*view.scale))-dims.w/2),y=snap((location?.y??view.y+surface.clientHeight/(2*view.scale))-dims.h/2);
@@ -638,7 +637,7 @@ function draftKinds(from=inline?.kind==="draft"?inline.from:null,id=null){
   for(const kind of ["start","end"]){
     if(node&&graph.nodes.some(n=>n.kind===kind&&n.id!==id))continue;
     const incoming=graph.edges.filter(e=>e.to===id),outgoing=graph.edges.filter(e=>e.from===id);
-    const valid=node?(kind==="start"?outgoing.length>0&&!incoming.length:incoming.length>0&&!outgoing.length):origin?.kind==="state";
+    const valid=node?(kind==="start"?!incoming.length:!outgoing.length):!origin||origin.kind==="state";
     if(valid||node?.kind===kind){
       kinds.push(kind);
     }
@@ -788,7 +787,7 @@ function commitDraft(draft,label){
     if(!existing){
       g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
     }
-    if(origin){
+    if(origin&&g.type!=="sequence"){
       const edgeId="e"+g.edges.length;
       const from=draft.nodeKind==="start"?id:draft.from,to=draft.nodeKind==="start"?draft.from:id;
       if(!pseudo||!g.edges.some(e=>e.from===from&&e.to===to)){
@@ -859,6 +858,10 @@ function branchSource(id){
  */
 function continueDrawing(branch=false){
   if(mode!=="diagram"||!graph||drag)return;
+  if(graph.type==="sequence"&&branch){
+    if(finishInline(true,true)){startDraft(null);}
+    return;
+  }
   if(graph.type==="sequence"&&!branch){
     if(inline?.kind==="message"){
       const previous=inline;
@@ -883,7 +886,6 @@ function continueDrawing(branch=false){
   const selected=selection?.kind==="node"?selection.id:null;
   if(!pending&&!selected&&graph.nodes.length&&selection?.kind==="edge")return;
   let from;
-  if(graph.type==="sequence"&&branch){if(finishInline(true,true)){startDraft(null);}return;}
   try{
     if(branch){from=pending?pending.from:selected?branchSource(selected):null;}
   }catch(error){
@@ -898,11 +900,12 @@ function continueDrawing(branch=false){
     return;
   }
   if(!finishInline(true,true))return;
-  if(pending&&["start","end"].includes(pending.nodeKind))return;
+  if(pending?.nodeKind==="end")return;
+  if(pending?.nodeKind==="start"&&pending.from)return;
   if(!branch){from=selection?.kind==="node"?selection.id:null;}
-  const kind=pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
+  const kind=pending?.nodeKind==="start"?"state":pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
   if(graph.type==="sequence"&&graph.nodes.length>=2&&from){startMessage(from);return;}
-  startDraft(from,kind);
+  startDraft(graph.type==="sequence"?null:from,kind);
 }
 /** @brief Position inline editing, Node Well and contextual actions without resizing the canvas. */
 function positionDrawingControls(){
@@ -1366,8 +1369,8 @@ $("pngCopy").onclick=async()=>{
 document.addEventListener("keydown",e=>{
   if(e.isComposing||e.keyCode===229||e.target.closest("input,textarea,select,dialog")||drag&&e.key!=="Escape")return;
   if(e.key==="Escape"&&closeMenus()){e.preventDefault();return;}
-  if(mode==="diagram"&&graph&&selection?.kind==="node"&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
-    e.preventDefault();cycleDraft(e.shiftKey);return;
+  if(mode==="diagram"&&graph&&(selection?.kind==="node"||graph.nodes.length===0)&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
+    e.preventDefault();if(!selection&&!inline){startDraft();}cycleDraft(e.shiftKey);return;
   }
   if(mode==="diagram"&&e.key==="Enter"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&!e.target.closest("button")){
     e.preventDefault();continueDrawing(e.shiftKey);return;
