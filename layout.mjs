@@ -9,6 +9,25 @@ const MAX_LANES=6;
 function labelWidth(value){
   return [...value].reduce((w,c)=>w+(/[\x00-\x7f]/.test(c)?(/[MW@%]/.test(c)?13:9):14),0);
 }
+/** @brief Wrap a flow label to fit the actual shape width without changing its text.
+ * @param [in] label Single-line source label.
+ * @param [in] kind Flow shape.
+ * @param [in] width Drawing width.
+ * @return Visual lines.
+ */
+export function flowLines(label,kind,width=160){
+  const available=Math.max(14,kind==="decision"?width*.60:width-(kind==="io"?48:24));
+  const lines=[];
+  let line="";
+  for(const character of label){
+    if(line&&labelWidth(line+character)>available){
+      lines.push(line);line="";
+    }
+    line+=character;
+  }
+  lines.push(line);
+  return lines;
+}
 /** @brief Quantize a natural dimension so default node centers align on the grid.
  * @param [in] value Required size.
  * @return Size in double-grid units, within the supported size limit.
@@ -28,11 +47,11 @@ export function size(node,type){
   if(node.kind==="start"||node.kind==="end")return {w:40,h:40};
   const text=labelWidth(node.label);
   if(type==="class")return {w:compactSize(Math.max(160,text+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+node.members.length*18))};
-  if(node.kind==="decision"){
-    const w=Math.min(4000,Math.ceil(Math.max(160,text*1.6+32)/80)*80);
-    return {w,h:w/2};
+  if(type==="flow"){
+    const count=flowLines(node.label,node.kind).length;
+    return {w:160,h:node.kind==="decision"?compactSize(Math.max(80,count*48)):compactSize(Math.max(40,count*16+16))};
   }
-  return {w:compactSize(Math.max(type==="flow"?160:120,text+(node.kind==="io"?48:24))),h:type==="sequence"?60:40};
+  return {w:compactSize(Math.max(120,text+24)),h:type==="sequence"?60:40};
 }
 /** @brief Compute deterministic initial positions, respecting direction and sequence order.
  * @param [in] graph Graph model.

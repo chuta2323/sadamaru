@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.2.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute} from "./layout.mjs?v=3.2.0";
-import {createPreview} from "./mermaid-preview.mjs?v=3.2.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=3.3.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines} from "./layout.mjs?v=3.3.0";
+import {createPreview} from "./mermaid-preview.mjs?v=3.3.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -174,11 +174,14 @@ function nodeGraphic(r,interactive){
       n.members.forEach((m,i)=>write(g,x+10,y+54+i*18,m,{"text-anchor":"start","font-size":12}));
     }else if(graph.type==="sequence"&&n.kind==="actor"){
       g.append(svg("circle",{cx:x+w/2,cy:y+12,r:5,fill:"none",stroke:"#333"}),svg("path",{d:"M"+(x+w/2)+" "+(y+17)+"v12 m-10 -6 h20 m-10 6 l-8 9 m8 -9 l8 9",fill:"none",stroke:"#333"}));write(g,x+w/2,y+53,n.label);
-    }else{
+    }else if(graph.type!=="flow"){
       write(g,x+w/2,y+h/2+5,n.label);
     }
   }
-  if(n.kind==="decision"||n.kind==="io"){write(g,x+w/2,y+h/2+5,n.label);}
+  if(graph.type==="flow"){
+    const lines=flowLines(n.label,n.kind,w);
+    lines.forEach((line,i)=>write(g,x+w/2,y+h/2+5+(i-(lines.length-1)/2)*16,line));
+  }
   if(interactive){
     if(chosen){g.setAttribute("data-active","true");}
     for(const [id,p] of Object.entries(ports(r))){
@@ -280,6 +283,12 @@ function viewport(){
 function render(){
   if(!graph||mode!=="diagram"){positionDrawingControls();return;}
   draw(canvas,true);
+  if(inline?.kind==="message"){
+    const points=messagePath(inline);
+    if(points){
+      canvas.append(svg("polyline",{points:points.map(p=>p.x+","+p.y).join(" "),fill:"none",stroke:"#f97316","stroke-dasharray":"5 4","stroke-width":1.5,"pointer-events":"none","data-message-draft":"true"}));
+    }
+  }
   if(inline?.kind==="draft"){
     const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
     const map=rectangles(),origin=map.get(inline.from);
@@ -545,7 +554,7 @@ function draftKinds(from=inline?.kind==="draft"?inline.from:null,id=null){
   if(graph.type!=="state")return Object.keys(NODE_TYPES[graph.type]);
   const kinds=["state"],node=graph.nodes.find(n=>n.id===id),origin=graph.nodes.find(n=>n.id===from);
   for(const kind of ["start","end"]){
-    if(graph.nodes.some(n=>n.kind===kind&&n.id!==id))continue;
+    if(node&&graph.nodes.some(n=>n.kind===kind&&n.id!==id))continue;
     const incoming=graph.edges.filter(e=>e.to===id),outgoing=graph.edges.filter(e=>e.from===id);
     const valid=node?(kind==="start"?outgoing.length>0&&!incoming.length:incoming.length>0&&!outgoing.length):origin?.kind==="state";
     if(valid||node?.kind===kind){
@@ -561,6 +570,8 @@ function draftKinds(from=inline?.kind==="draft"?inline.from:null,id=null){
  */
 function draftRectangle(draft,label){
   const node={id:"",kind:draft.nodeKind,label,members:[]},dims=size(node,graph.type),map=rectangles();
+  const existing=["start","end"].includes(draft.nodeKind)?map.get("__"+draft.nodeKind):null;
+  if(existing)return existing;
   const origin=map.get(draft.from)??null,center={x:view.x+surface.clientWidth/(2*view.scale),y:view.y+surface.clientHeight/(2*view.scale)};
   const direction=draft.nodeKind==="start"?({TD:"BT",TB:"BT",BT:"TD",LR:"RL",RL:"LR"}[graph.direction]??"BT"):graph.direction;
   const position=graph.type==="sequence"?{x:snap(Math.max(60,...[...map.values()].map(r=>r.x+r.w+60))),y:40}:nextNodePosition(dims,[...map.values()],origin,center,direction,MAX_COORD);
@@ -571,10 +582,9 @@ function draftRectangle(draft,label){
  * @param [in] r Node rectangle.
  */
 function reveal(r){
-  const w=surface.clientWidth/view.scale,h=surface.clientHeight/view.scale,margin=60/view.scale;
-  const left=r.x-margin,right=r.x+r.w+margin,top=r.y-margin,bottom=r.y+r.h+margin;
-  view.x=right-left>w?r.x+(r.w-w)/2:Math.min(left,Math.max(view.x,right-w));
-  view.y=bottom-top>h?r.y+(r.h-h)/2:Math.min(top,Math.max(view.y,bottom-h));
+  const w=surface.clientWidth/view.scale,h=surface.clientHeight/view.scale;
+  view.x=r.x+(r.w-w)/2;
+  view.y=r.y+(r.h-h)/2;
   viewport();
 }
 /** @brief Start inline input of an uncommitted node linked to a selected source.
@@ -691,17 +701,68 @@ function changeDraftKind(next){
  */
 function commitDraft(draft,label){
   return edit(g=>{
-    const pseudo=["start","end"].includes(draft.nodeKind),r=draftRectangle(draft,pseudo?NODE_TYPES.state[draft.nodeKind]:label),origin=rectangles().get(draft.from),id=newId(g,draft.nodeKind),node={...r.node,id};
-    g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
+    const pseudo=["start","end"].includes(draft.nodeKind),r=draftRectangle(draft,pseudo?NODE_TYPES.state[draft.nodeKind]:label),origin=rectangles().get(draft.from);
+    const existing=pseudo?g.nodes.find(n=>n.kind===draft.nodeKind):null,id=existing?.id??newId(g,draft.nodeKind),node={...r.node,id};
+    if(!existing){
+      g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
+    }
     if(origin){
       const edgeId="e"+g.edges.length;
-      g.edges.push({id:edgeId,from:draft.nodeKind==="start"?id:draft.from,to:draft.nodeKind==="start"?draft.from:id,op:draft.op,label:g.type==="sequence"?"message":""});
+      const from=draft.nodeKind==="start"?id:draft.from,to=draft.nodeKind==="start"?draft.from:id;
+      if(!pseudo||!g.edges.some(e=>e.from===from&&e.to===to)){
+        g.edges.push({id:edgeId,from,to,op:draft.op,label:g.type==="sequence"?"message":""});
+      }
       // Automatically created connectors choose their ports as the drawing changes.
       // Explicit port attachments made by dragging remain fixed.
     }
     selection={kind:"node",id};
   });
 }
+/** @brief Calculate the next sequence message position.
+ * @param [in] draft Pending message.
+ * @param [in] map Node rectangles.
+ * @return Message polyline.
+ */
+function messagePath(draft,map=rectangles()){
+  const a=map.get(draft.from),b=map.get(draft.to);
+  return a&&b?route(a,b,true,graph.edges.length):null;
+}
+/** @brief Start an unsaved message between existing lifelines.
+ * @param [in] from Sender ID.
+ * @param [in] to Preferred recipient ID.
+ */
+function startMessage(from,to=null){
+  const nodes=[...rectangles()].sort((a,b)=>a[1].x-b[1].x).map(([id])=>id);
+  if(!nodes.includes(from)||inline)return;
+  const recipient=nodes.includes(to)?to:nodes.find(id=>id!==from)??from;
+  inline={kind:"message",from,to:recipient,op:edgeOp};
+  const input=$("inlineText"),target=$("messageTarget");
+  target.replaceChildren(...nodes.map(id=>{
+    const option=document.createElement("option");option.value=id;
+    option.textContent=graph.nodes.find(n=>n.id===from).label+" → "+graph.nodes.find(n=>n.id===id).label;return option;
+  }));
+  target.value=recipient;target.hidden=false;input.value="";input.placeholder="メッセージ";input.hidden=false;
+  render();revealMessage();input.focus({preventScroll:true});controls();
+  status("status","Enter: 次のメッセージ · Tab: 宛先変更 · Ctrl+Enter: 確定 · Esc: 終了");
+}
+/** @brief Center the viewport on the pending message. */
+function revealMessage(){
+  const points=messagePath(inline);
+  if(points){
+    const p=midpoint(points);reveal({x:p.x,y:p.y,w:0,h:0});
+  }
+}
+/** @brief Switch message destination without committing the draft.
+ * @param [in] id New destination ID.
+ */
+function changeMessageTarget(id){
+  if(inline?.kind!=="message"||!graph.nodes.some(n=>n.id===id))return;
+  inline.to=id;$("messageTarget").value=id;render();revealMessage();
+}
+$("messageTarget").onchange=()=>{changeMessageTarget($("messageTarget").value);$("inlineText").focus({preventScroll:true});};
+$("messageTarget").addEventListener("keydown",event=>{
+  if(event.key==="Escape"){event.preventDefault();finishInline(false);}
+});
 /** @brief Determine an unambiguous incoming source for a sibling addition.
  * @param [in] id Node ID.
  * @return Source ID or null; throws for ambiguous incoming edges.
@@ -716,11 +777,31 @@ function branchSource(id){
  */
 function continueDrawing(branch=false){
   if(mode!=="diagram"||!graph||drag)return;
+  if(graph.type==="sequence"&&!branch){
+    if(inline?.kind==="message"){
+      const previous=inline;
+      if(!$("inlineText").value.trim()){finishInline(false);return;}
+      if(finishInline(true,true)){startMessage(previous.to,previous.from);}
+      return;
+    }
+    if(inline?.kind==="edge"){
+      const previous=graph.edges.find(e=>e.id===inline.id);
+      if(finishInline(true,true)&&previous){startMessage(previous.to,previous.from);}
+      return;
+    }
+    if(inline?.kind!=="draft"&&selection){
+      const previous=selection.kind==="edge"?graph.edges.find(e=>e.id===selection.id):null;
+      const from=previous?.to??(selection.kind==="node"?selection.id:null);
+      if(from&&graph.nodes.length>=2&&finishInline(true,true)){startMessage(from,previous?.from);return;}
+    }
+  }
+  if(inline?.kind==="message"){finishInline(false);return;}
   if(inline?.kind==="edge"){finishInline(true);return;}
   const pending=inline?.kind==="draft"?inline:null;
   const selected=selection?.kind==="node"?selection.id:null;
   if(!pending&&!selected&&graph.nodes.length&&selection?.kind==="edge")return;
   let from;
+  if(graph.type==="sequence"&&branch){if(finishInline(true,true)){startDraft(null);}return;}
   try{
     if(branch){from=pending?pending.from:selected?branchSource(selected):null;}
   }catch(error){
@@ -738,6 +819,7 @@ function continueDrawing(branch=false){
   if(pending&&["start","end"].includes(pending.nodeKind))return;
   if(!branch){from=selection?.kind==="node"?selection.id:null;}
   const kind=pending?.nodeKind??graph.nodes.find(n=>n.id===selected)?.kind;
+  if(graph.type==="sequence"&&graph.nodes.length>=2&&from){startMessage(from);return;}
   startDraft(from,kind);
 }
 /** @brief Position inline editing, Node Well and contextual actions without resizing the canvas. */
@@ -757,31 +839,30 @@ function positionDrawingControls(){
       input.style.top=Math.max(0,Math.min(sh-input.offsetHeight,(y-view.y)*view.scale-input.offsetHeight/2))+"px";
     }
   }
+  if(inline?.kind==="edge"||inline?.kind==="message"){
+    const points=inline.kind==="message"?messagePath(inline,map):diagramPaths(map).get(inline.id);
+    if(points){
+      const p=midpoint(points),w=Math.min(sw,Math.max(160,Math.min(360,sw-16)));
+      input.style.width=w+"px";
+      input.style.left=Math.max(0,Math.min(sw-w,(p.x-view.x)*view.scale-w/2))+"px";
+      input.style.top=Math.max(0,Math.min(sh-input.offsetHeight,(p.y-view.y)*view.scale-input.offsetHeight/2))+"px";
+      const target=$("messageTarget");
+      if(inline.kind==="message"){
+        target.style.left=input.style.left;target.style.width=input.style.width;
+        target.style.top=Math.max(0,Math.min(sh-target.offsetHeight,parseFloat(input.style.top)+input.offsetHeight+8))+"px";
+      }
+    }
+  }
   const empty=!graph.nodes.length&&!draft;
   const x=rect?(rect.x+rect.w-view.x)*view.scale:sw/2;
   const y=rect?(rect.y+rect.h/2-view.y)*view.scale:sh/2;
-  well.hidden=!!drag||!!pinch||(!rect&&!empty)||rect?.node.kind==="end"||inline?.kind==="edge"||x<0||x>sw||y<0||y>sh;
+  well.hidden=!!drag||!!pinch||(!rect&&!empty)||rect?.node.kind==="end"||["edge","message"].includes(inline?.kind)||x<0||x>sw||y<0||y>sh;
   if(!well.hidden){
     const w=well.offsetWidth,h=well.offsetHeight;
     well.style.left=Math.max(0,Math.min(sw-w,rect?x+8:x-w/2))+"px";
     well.style.top=Math.max(0,Math.min(sh-h,y-h/2))+"px";
   }
-  let anchor=rect?{x:rect.x+rect.w/2,y:rect.y}:null;
-  if(selection?.kind==="edge"){
-    const edge=graph.edges.find(e=>e.id===selection.id);
-    if(edge&&map.has(edge.from)&&map.has(edge.to)){
-      anchor=midpoint(diagramPaths(map).get(edge.id));
-    }
-  }
-  panel.hidden=!!drag||!!pinch||!!inline||!anchor;
-  if(panel.hidden)return;
-  const ax=(anchor.x-view.x)*view.scale,ay=(anchor.y-view.y)*view.scale;
-  if(ax<0||ax>sw||ay<0||ay>sh){panel.hidden=true;return;}
-  const pw=panel.offsetWidth,ph=panel.offsetHeight;
-  const compact=matchMedia("(max-width:760px),(pointer:coarse)").matches;
-  const top=ay-ph-16>=4?ay-ph-16:ay+(rect?.h??20)*view.scale+18;
-  panel.style.left=Math.max(4,Math.min(sw-pw-4,(compact?sw/2:ax)-pw/2))+"px";
-  panel.style.top=Math.max(4,Math.min(sh-ph-4,compact?sh-ph-8:top))+"px";
+  panel.hidden=!!drag||!!pinch||!!inline||!selection;
 }
 $("nodeWell").addEventListener("pointerdown",event=>event.preventDefault());
 $("nodeWell").onclick=()=>continueDrawing();
@@ -885,7 +966,18 @@ function startInline(kind,id){
   const item=(kind==="node"?graph.nodes:graph.edges).find(n=>n.id===id);
   if(!item||["start","end"].includes(item.kind))return;
   select(kind,id);
+  if(kind==="node"){
+    reveal(rectangles().get(id));
+  }else{
+    const p=midpoint(diagramPaths(rectangles()).get(id));
+    reveal({x:p.x,y:p.y,w:0,h:0});
+  }
   const el=[...canvas.querySelectorAll(kind==="node"?"[data-node]":"[data-label]")].find(el=>kind==="node"?el.dataset.node===id:el.dataset.label===id);
+  if(!el&&kind==="edge"){
+    const input=$("inlineText");
+    inline={kind,id};input.hidden=false;input.placeholder="メッセージ・ラベル";input.value=item.label;
+    positionDrawingControls();input.focus({preventScroll:true});return;
+  }
   if(!el){openProperties();return;}
   const b=(kind==="node"?el.querySelector("text")??el:el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
   input.hidden=false;input.placeholder="";input.value=item.label;input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
@@ -901,10 +993,14 @@ function startInline(kind,id){
 function finishInline(commit,retry=false){
   if(!inline)return true;
   const target=inline,input=$("inlineText"),value=input.value;
-  inline=null;input.hidden=true;input.placeholder="";
+  inline=null;input.hidden=true;input.placeholder="";$("messageTarget").hidden=true;
   let success=true;
   if(commit){
-    if(target.kind==="draft"){
+    if(target.kind==="message"){
+      if(value.trim()){
+        success=edit(g=>{const id="e"+g.edges.length;g.edges.push({id,from:target.from,to:target.to,op:target.op,label:value.trim()});selection={kind:"edge",id};});
+      }
+    }else if(target.kind==="draft"){
       if(["start","end"].includes(target.nodeKind)?retry:!!value.trim()){
         success=commitDraft(target,value.trim());
       }
@@ -916,7 +1012,9 @@ function finishInline(commit,retry=false){
     }
   }
   if(!success&&retry){
-    if(target.kind==="draft"){
+    if(target.kind==="message"){
+      startMessage(target.from,target.to);input.value=value;
+    }else if(target.kind==="draft"){
       inline=target;input.hidden=false;input.placeholder=NODE_TYPES[graph.type][target.nodeKind];input.value=value;render();input.focus({preventScroll:true});
     }else{
       startInline(target.kind,target.id);input.value=value;
@@ -926,7 +1024,7 @@ function finishInline(commit,retry=false){
   }
   return success;
 }
-$("inlineText").addEventListener("blur",()=>finishInline(true));
+$("inlineText").addEventListener("blur",event=>{if(inline?.kind==="message"&&event.relatedTarget===$("messageTarget"))return;finishInline(true);});
 $("inlineText").addEventListener("keydown",event=>{
   if(event.isComposing||event.keyCode===229||event.repeat)return;
   if(event.key==="Escape"){
@@ -934,6 +1032,10 @@ $("inlineText").addEventListener("keydown",event=>{
   }
   if(event.key==="F2"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
     event.preventDefault();finishInline(true,true);return;
+  }
+  if(event.key==="Tab"&&inline?.kind==="message"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
+    event.preventDefault();const target=$("messageTarget"),n=target.options.length;
+    changeMessageTarget(target.options[(target.selectedIndex+(event.shiftKey?n-1:1))%n].value);return;
   }
   if(event.key==="Tab"&&["draft","node"].includes(inline?.kind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();cycleDraft(event.shiftKey);return;
@@ -1254,7 +1356,7 @@ resizeVisibleViewport();
 new ResizeObserver(()=>{
   if(!graph||mode!=="diagram")return;
   const r=inline?.kind==="draft"?inline.rect:inline?.kind==="node"?rectangles().get(inline.id):null;
-  if(r){reveal(r);}else{viewport();}
+  if(r){reveal(r);}else if(inline?.kind==="message"){revealMessage();}else{viewport();}
 }).observe(surface);
 window.addEventListener("pagehide",()=>{finishInline(true);flush();});
 

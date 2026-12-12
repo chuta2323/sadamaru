@@ -56,7 +56,10 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 #palette button{cursor:grab}
 #palette svg{width:44px;height:29px;pointer-events:none}
 #edgePalette svg{width:60px;max-width:100%;height:26px;pointer-events:none}
-.context-panel{position:absolute;z-index:4;display:flex;align-items:center;gap:1px;max-width:calc(100% - 8px)}
+.context-panel{display:flex;align-items:center;gap:1px;flex-shrink:0;border:0;box-shadow:none;padding:0;background:transparent}
+#contextPanel[hidden]{display:flex!important;visibility:hidden;pointer-events:none}
+.workspace-bar{flex-wrap:wrap}
+#messageTarget{position:absolute;z-index:2;color-scheme:light;background:white;color:#222;border:1px solid var(--signal);font-size:16px;padding:6px;max-width:100%}
 .context-panel #remove{color:var(--signal)}
 #mermaidWorkspace{flex:1;min-height:0;min-width:0;display:grid;grid-template-columns:minmax(0,42%) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .code,.previewPanel{display:flex;flex-direction:column;min-height:0;min-width:0}

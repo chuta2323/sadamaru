@@ -1,7 +1,7 @@
 /** @file offline-editor.test.mjs @brief Verify independent workspaces, offline official rendering and data preservation. */
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
-import {size,route,autoLayout,shareRoute} from "../layout.mjs";
+import {size,route,autoLayout,shareRoute,flowLines} from "../layout.mjs";
 
 // Pure geometry regression checks run before the browser starts.
 const rect=(x,y,kind="process")=>({x,y,w:120,h:40,node:{kind}});
@@ -18,6 +18,10 @@ assert.deepEqual(fixed[0],{x:60,y:40});assert.deepEqual(fixed.at(-1),{x:60,y:160
 const manual={x:200,y:100};assert.deepEqual(route(a,b,false,0,{fromPort:"s",toPort:"n",points:[manual]}),[{x:60,y:40},manual,{x:60,y:160}]);
 const loop=route(a,a,false,0,{fromPort:"e",toPort:"e"});assert.ok(new Set(loop.map(p=>p.y)).size>1&&new Set(loop.map(p=>p.x)).size>2);
 const layout=autoLayout({type:"flow",direction:"TD",nodes:[{id:"A",kind:"process",label:"A"},{id:"B",kind:"decision",label:"B"}],edges:[{from:"A",to:"B"}]});assert.equal(layout.get("A").x,layout.get("B").x);
+const longLabel="長い条件判定の文章を横幅を変えずに折り返す";
+assert.equal(size({kind:"decision",label:longLabel},"flow").w,160);
+assert.ok(size({kind:"decision",label:longLabel},"flow").h>80);
+assert.equal(flowLines(longLabel,"decision").join(""),longLabel);
 for(const kind of ["process","terminal","io"]){assert.deepEqual(size({kind,label:"短"},"flow"),{w:160,h:40});}
 
 const mergeSource=rect(220,0),trunk=route(a,b,false,0),baseline=route(mergeSource,b,false,0,{},[a,b,mergeSource]);
@@ -48,12 +52,12 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-3.2.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-3.3.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-3.2.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-3.3.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.2.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=3.3.0")));
   await context.setOffline(true);
   requests.length=0;
   await page.reload({waitUntil:"load"});
@@ -209,7 +213,9 @@ try{
   await well.click();
   await input.waitFor({state:"visible"});
   assert.equal(await page.locator("#canvas [data-node]").count(),0);
-  // Process -> decision -> terminal with a shape cycle and no phantom nodes.
+  // Terminal is the default; switch to process for this chain.
+  assert.equal(await input.getAttribute("placeholder"),"開始・終了");
+  await input.press("Tab");
   await input.fill("開始処理");
   await input.press("Enter");
   assert.equal(await page.locator("#canvas [data-node]").count(),1);
@@ -240,6 +246,7 @@ try{
   await page.locator("#undo").click();assert.deepEqual(await readState(),prior);
   await page.locator("#redo").click();assert.deepEqual(await readState(),chain);
   // Selected existing node is the branch source; Shift+Enter creates its sibling.
+  await page.locator("#fit").click();
   await page.locator('#canvas [data-node="N2"]').getByText("判定",{exact:true}).click();
   await page.keyboard.press("Shift+Enter");
   await input.fill("別処理");await input.press("Control+Enter");
@@ -259,7 +266,8 @@ try{
   for(const [code,expected] of [[diagrams[1][0],"class N1"],[diagrams[2][0],'state "Next" as N1'],[diagrams[3][0],"participant N1 as Next"]]){
     await page.locator("#mermaidMode").click();await source.fill(code);await page.locator("#diagramMode").click();
     await page.locator("#canvas [data-node]").first().locator("text").first().click();
-    await well.click();await input.fill("Next");await input.press("Control+Enter");
+    if(code===diagrams[3][0]){await page.keyboard.press("Shift+Enter");}else{await well.click();}
+    await input.fill("Next");await input.press("Control+Enter");
     assert.ok((await source.inputValue()).includes(expected));
   }
   // Tab changes existing shapes, including while editing, without losing links.
@@ -276,6 +284,7 @@ try{
   await page.locator("#undo").click();
   assert.deepEqual(await readState(),beforeTab);
   await page.locator("#redo").click();
+  await page.locator("#fit").click();
   await page.locator('#canvas [data-node="A"]').getByText("元",{exact:true}).click();
   await page.keyboard.press("Shift+Tab");
   assert.match(await source.inputValue(),/A\["元"\]/);
@@ -310,8 +319,22 @@ try{
   await page.keyboard.press("Escape");
   await page.locator('#canvas [data-node="A"]').getByText("Ready",{exact:true}).click();
   await page.keyboard.press("Enter");await input.press("Tab");
-  assert.equal(await input.getAttribute("placeholder"),"終了");
+  assert.equal(await input.getAttribute("placeholder"),"開始");
+  await input.press("Tab");assert.equal(await input.getAttribute("placeholder"),"終了");
   await input.press("Enter");assert.match(await source.inputValue(),/A --> \[\*\]/);
+  // Sequence messages are the default keyboard workflow once lifelines exist.
+  await page.locator("#mermaidMode").click();await source.fill("sequenceDiagram\n participant A\n participant B\n A->>B: request");
+  await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+  await page.locator('#canvas [data-node="A"]').getByText("A",{exact:true}).click();
+  await page.keyboard.press("Enter");assert.equal(await input.getAttribute("placeholder"),"メッセージ");
+  assert.equal(await page.locator("#messageTarget").inputValue(),"B");
+  await input.fill("second");await input.press("Enter");
+  assert.match(await source.inputValue(),/A->>B: second/);
+  assert.equal(await page.locator("#messageTarget").inputValue(),"A");
+  await input.fill("response");await input.press("Control+Enter");
+  assert.match(await source.inputValue(),/B->>A: response/);
+  const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#contextPanel").boundingBox();
+  assert.ok(panelBox.y+panelBox.height<=surfaceBox.y);
   // Fit both horizontal and vertical graphs without cropping, including after resize.
   await page.locator("#mermaidMode").click();
   for(const direction of ["LR","TD"]){

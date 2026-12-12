@@ -1,6 +1,6 @@
 /** @file model.mjs @brief Conservative Mermaid parser and serializer for graphical editing. */
 export const TYPES={flow:["フローチャート","flowchart TD"],class:["クラス図","classDiagram"],state:["ステートマシン図","stateDiagram-v2"],sequence:["シーケンス図","sequenceDiagram"]};
-export const NODE_TYPES={flow:{process:"処理",decision:"分岐",terminal:"開始・終了",io:"入出力"},class:{class:"クラス"},state:{state:"状態",start:"開始",end:"終了"},sequence:{participant:"参加者",actor:"アクター"}};
+export const NODE_TYPES={flow:{terminal:"開始・終了",process:"処理",decision:"分岐",io:"入出力"},class:{class:"クラス"},state:{state:"状態",start:"開始",end:"終了"},sequence:{participant:"参加者",actor:"アクター"}};
 export const EDGE_TYPES={flow:{"-->":"矢印","---":"実線","-.->":"点線","==>":"太線"},class:{"-->":"有向関連","--":"関連","<|--":"汎化","..|>":"実現","..>":"依存","o--":"集約","*--":"合成","<|..":"実現（逆）","--|>":"汎化（逆）"},state:{"-->":"遷移"},sequence:{"->>":"同期メッセージ","-->>":"応答","-)":"非同期","--)":"非同期（点線）"}};
 const ID="[A-Za-z_][A-Za-z0-9_]*";
 const VALID_ID=new RegExp("^"+ID+"$");
@@ -90,7 +90,7 @@ export function parse(source){
     }
     const old=nodes.get(n.id);
     if(!old){
-      nodes.set(n.id,{id:n.id,kind:n.kind??Object.keys(NODE_TYPES[type])[0],label:n.label??n.id,members:[]});
+      nodes.set(n.id,{id:n.id,kind:n.kind??(type==="flow"?"process":Object.keys(NODE_TYPES[type])[0]),label:n.label??n.id,members:[]});
     }else if(n.kind){
       old.kind=n.kind;old.label=n.label??n.id;
     }
