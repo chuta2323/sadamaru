@@ -239,3 +239,65 @@ export function newId(graph,kind){
 export function example(type){
   return {flow:'flowchart TD\n  A(["開始"]) --> B{"判定"}\n  B -->|Yes| C["処理"]\n  B -->|No| D(["終了"])\n  C --> D\n',class:'classDiagram\n  class User\n  User : +name\n  User : +login()\n  class Service\n  Service : +authenticate()\n  User --> Service : uses\n',state:'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> Idle : stop\n  Idle --> [*]\n',sequence:'sequenceDiagram\n  actor User as 利用者\n  participant App as アプリ\n  participant DB\n  User->>App: 要求\n  App->>DB: 検索\n  DB-->>App: 結果\n  App-->>User: 応答\n'}[type]??"";
 }
+
+/** @brief Extract an event from conventional UML labels without discarding the original label.
+ * @param [in] value Transition label.
+ * @return Event text; empty means no explicit event.
+ */
+export function transitionEvent(value){
+  const label=value.trim();
+  const guarded=label.match(/^([^\[\]\n]*?)\s*\[[^\[\]]+\]\s*(?:\/[\s\S]*)?$/);
+  if(guarded)return guarded[1].trim();
+  const action=label.match(/^(.*?)\s+\/\s+[\s\S]+$/);
+  if(action)return action[1].trim();
+  return label;
+}
+/** @brief Derive a sparse state/event matrix from the supported statechart model.
+ * @param [in] graph Parsed statechart.
+ * @return Rows, event columns and transition cells.
+ */
+export function transitionTable(graph){
+  if(graph.type!=="state")throw Error("ステートマシン図ではありません。");
+  const counts=new Map();
+  for(const n of graph.nodes){counts.set(n.label,(counts.get(n.label)??0)+1);}
+  const names=new Map(graph.nodes.map(n=>[n.id,counts.get(n.label)>1?n.label+" ("+n.id+")":n.label]));
+  const rows=graph.nodes.filter(n=>n.kind!=="end").sort((a,b)=>Number(b.kind==="start")-Number(a.kind==="start"));
+  const events=[...new Set(graph.edges.map(e=>transitionEvent(e.label)))];
+  const cells=new Map();
+  for(const e of graph.edges){
+    const event=transitionEvent(e.label),key=JSON.stringify([e.from,event]);
+    if(!cells.has(key)){cells.set(key,[]);}
+    cells.get(key).push({to:e.to,name:names.get(e.to),label:e.label});
+  }
+  return {rows,events,cells,names};
+}
+/** @brief Render every destination and preserve the full condition/action label where needed.
+ * @param [in] table Derived state transition table.
+ * @param [in] from State ID.
+ * @param [in] event Event text.
+ * @return Cell text.
+ */
+export function transitionCell(table,from,event){
+  const edges=table.cells.get(JSON.stringify([from,event]))??[];
+  return edges.length?edges.map(e=>e.name+(e.label!==event?"\n"+e.label:"")).join("\n\n"):"—";
+}
+/** @brief Encode a complete matrix as spreadsheet-safe UTF-8 CSV.
+ * @param [in] table Derived state transition table.
+ * @param [in] notes Supplemental notes keyed by serialized state/event pair.
+ * @return CSV text including BOM.
+ */
+export function transitionCsv(table,notes=new Map()){
+  const quote=value=>{
+    const s=String(value);
+    // Prevent formula execution in spreadsheet applications.
+    return '"'+(/^[\s\uFEFF]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s)?"'":"")+s.replace(/"/g,'""')+'"';
+  };
+  const lines=[["現在の状態 / イベント",...table.events.map(e=>e||"（イベントなし）")].map(quote).join(",")];
+  for(const row of table.rows){
+    lines.push([table.names.get(row.id),...table.events.map(event=>{
+      const key=JSON.stringify([row.id,event]),note=notes.get(key);
+      return transitionCell(table,row.id,event)+(note?"\n\n補足: "+note:"");
+    })].map(quote).join(","));
+  }
+  return "\uFEFF"+lines.join("\r\n")+"\r\n";
+}

@@ -1,7 +1,7 @@
 /** @file model.test.mjs @brief Basic Mermaid round-trip and loss prevention. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {TYPES,parse,serialize,example,newId,detectType} from "../model.mjs";
+import {TYPES,parse,serialize,example,newId,detectType,transitionEvent,transitionTable,transitionCell,transitionCsv} from "../model.mjs";
 for(const type of Object.keys(TYPES)){
   test(type+" round trip",()=>{
     const graph=parse(example(type)),next=parse(serialize(graph));
@@ -47,4 +47,26 @@ test("only explicit line break tags are accepted in source labels",()=>{
   assert.throws(()=>parse('flowchart TD\n A["A<img src=x>"]'));
   const graph=parse(example("flow"));graph.nodes[0].label="A<br/>B";
   assert.throws(()=>serialize(graph));
+});
+
+test("state table preserves parallel transitions, guards, actions and undefined cells",()=>{
+  const graph=parse('stateDiagram-v2\n [*] --> A\n A --> B : start [ready] / init()\n A --> C : start [fault] / report()\n B --> A : stop\n C --> C : reset\n C --> [*]');
+  const table=transitionTable(graph);
+  assert.deepEqual(table.events,["","start","stop","reset"]);
+  assert.equal(table.rows[0].id,"__start");
+  assert.ok(!table.rows.some(r=>r.kind==="end"));
+  assert.equal(transitionCell(table,"A","start"),"B\nstart [ready] / init()\n\nC\nstart [fault] / report()");
+  assert.equal(transitionCell(table,"A","stop"),"—");
+  assert.equal(transitionCell(table,"C","reset"),"C");
+  assert.equal(transitionCell(table,"C",""),"終了");
+  assert.equal(transitionEvent("a/b"),"a/b");
+  assert.equal(transitionEvent("[ready]"),"");
+});
+test("state table CSV includes notes and escapes spreadsheet formulas",()=>{
+  const graph=parse('stateDiagram-v2\n state "=1+1" as A\n A --> B : start');
+  const table=transitionTable(graph),notes=new Map([[JSON.stringify(["A","start"]),'detail, "quoted"\nnext']]);
+  const csv=transitionCsv(table,notes);
+  assert.ok(csv.startsWith("\uFEFF"));
+  assert.match(csv,/"'=1\+1"/);
+  assert.match(csv,/補足: detail, ""quoted""\nnext/);
 });

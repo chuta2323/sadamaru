@@ -105,3 +105,30 @@ dialog::backdrop{background:#0008}
   #status{text-align:left;font-size:11px}
 }
 @media(max-height:480px){header{padding-block:4px}.wrap{padding-top:2px}.drawing-head,.workspace-bar{padding-block:0}footer{padding-block:2px}}
+
+.transition-workspace{display:flex;flex-direction:column;min-height:0;min-width:0}
+.transition-head,.transition-pagers{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 12px;color:var(--muted);font-size:12px}
+.transition-head{border-bottom:1px solid var(--line)}
+.transition-pagers:has(>div[hidden]:first-child+div[hidden]){display:none}
+.transition-pagers>div{display:flex;align-items:center;gap:6px}
+.transition-pagers button{min-width:44px;min-height:44px}
+.transition-scroll{flex:1;min-height:0;min-width:0;overflow:auto;padding:8px}
+#transitionMatrix{border-collapse:separate;border-spacing:0;min-width:100%;width:max-content;font-size:13px}
+#transitionMatrix th,#transitionMatrix td{border-right:1px solid var(--line);border-bottom:1px solid var(--line);vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}
+#transitionMatrix th{padding:10px;text-align:left;background:var(--surface);min-width:132px;max-width:210px}
+#transitionMatrix thead th{position:sticky;top:0;z-index:2;border-top:1px solid var(--line)}
+#transitionMatrix tr>th:first-child{position:sticky;left:0;z-index:1;border-left:1px solid var(--line)}
+#transitionMatrix thead th:first-child{z-index:3}
+#transitionMatrix td{background:var(--bg);min-width:160px;width:200px;max-width:240px;padding:0}
+.transition-cell{display:flex;flex-direction:column;align-items:stretch;gap:8px;width:100%;min-height:64px;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere;border:0;border-radius:0;background:transparent;padding:10px}
+.transition-value{font-weight:600;color:var(--ink)}
+.transition-note{font-size:12px;color:var(--muted);white-space:pre-wrap}
+#tableEmpty,#detachedNotes{color:var(--muted);padding:8px}
+#detachedNoteList{display:flex;flex-direction:column;gap:4px;margin-top:8px}
+.detached-note{text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
+#tableNoteHeading{overflow-wrap:anywhere;white-space:pre-wrap}
+#tableNoteText{display:block;width:100%;margin-top:8px;padding:8px;font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:6px;resize:vertical}
+#tableNoteError{color:var(--error)}
+.table-note-actions{display:flex;justify-content:flex-end;gap:8px}
+.table-note-actions button{min-height:44px}
+#tableNoteSave{background:var(--accent);color:var(--bg)}

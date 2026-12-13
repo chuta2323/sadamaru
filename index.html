@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#10151e">
 <title>&gt; sadamaru. ― 構想が、定まる。</title>
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="icon" type="image/png" href="./icons/icon-192.png?v=4.1.1">
-<link rel="apple-touch-icon" href="./icons/icon-192.png?v=4.1.1">
-<link rel="stylesheet" href="./style.css?v=4.1.1">
+<link rel="icon" type="image/png" href="./icons/icon-192.png?v=4.2.0">
+<link rel="apple-touch-icon" href="./icons/icon-192.png?v=4.2.0">
+<link rel="stylesheet" href="./style.css?v=4.2.0">
 </head>
 <body>
 <header>
@@ -21,6 +21,7 @@
     <div id="exportPanel" class="menu export-panel" role="group" aria-label="エクスポート形式" hidden>
       <button type="button" id="save" class="icon-button" title="JSON保存 (Ctrl+S)" aria-label="JSON保存 (Ctrl+S)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 3h13l3 3v15H4z M8 3v7h8V3 M8 21v-7h8v7"/></svg><span>JSON</span></button>
       <button id="sourceSave" title="Mermaid保存">Mermaid (.mmd)</button>
+      <button id="tableCsv" type="button" title="状態遷移表CSV保存" hidden>状態遷移表 (.csv)</button>
       <button type="button" id="svgSave" class="icon-button" title="SVG出力" aria-label="SVG出力"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 12v8h16v-8 M12 3v12 M7 8l5-5 5 5"/></svg><span>SVG</span></button>
       <button type="button" id="pngCopy" class="icon-button" title="PNGをクリップボードにコピー (Ctrl+Shift+C)" aria-label="PNGをクリップボードにコピー"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="7" y="3" width="10" height="4" rx="1"/><path d="M7 5H5v16h14V5h-2"/><rect x="8" y="10" width="8" height="8" rx="1"/><path d="m8 16 3-3 2 2 1-1 2 2"/></svg><span>PNGコピー</span></button>
     </div>
@@ -31,6 +32,7 @@
     <nav class="workspace-bar" aria-label="編集画面と履歴">
       <div class="tabs" role="tablist" aria-label="編集画面">
         <button id="diagramMode" type="button" class="icon-button" aria-label="UML作図" title="UML作図" role="tab" aria-selected="true" aria-controls="workspace" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="2" width="8" height="6" rx="1"/><path d="M12 8v6M6 16v-3h12v3"/><rect x="2" y="16" width="8" height="6" rx="1"/><rect x="14" y="16" width="8" height="6" rx="1"/></svg></button>
+        <button id="tableMode" type="button" class="icon-button" aria-label="状態遷移表" title="状態遷移表" role="tab" aria-selected="false" aria-controls="tableWorkspace" aria-pressed="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M10 4v16M16 4v16"/></svg></button>
         <button id="mermaidMode" type="button" class="icon-button" aria-label="Mermaid" title="Mermaid" role="tab" aria-selected="false" aria-controls="mermaidWorkspace" aria-pressed="false"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6l5 6 5-6v12M18 6v12M15 15l3 3 3-3"/></svg></button>
       </div>
       <div class="toolbar"><button type="button" id="undo" class="icon-button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す (Ctrl+Z)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 9h10a6 6 0 0 1 0 12h-3 M9 4 4 9l5 5"/></svg></button><button type="button" id="redo" class="icon-button" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す (Ctrl+Shift+Z)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 9H10a6 6 0 0 0 0 12h3 M15 4l5 5-5 5"/></svg></button><button id="shortcutHelp" type="button" class="icon-button" aria-label="キーボードショートカット" title="キーボードショートカット" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 15h10"/></svg></button></div>
@@ -56,12 +58,19 @@
         </div>
       </div>
     </section>
+    <section id="tableWorkspace" class="panel transition-workspace" role="tabpanel" aria-labelledby="tableMode" hidden>
+      <div class="transition-head"><span>状態遷移表 · 図から自動生成</span><span>セルを選択して補足を編集</span></div>
+      <div class="transition-pagers"><div id="tableRowsPager" hidden><button id="tablePrevRows" type="button" aria-label="前の状態">‹</button><span>状態 <span id="tableRowIndicator"></span></span><button id="tableNextRows" type="button" aria-label="次の状態">›</button></div><div id="tableColumnsPager" hidden><button id="tablePrevColumns" type="button" aria-label="前のイベント">‹</button><span>イベント <span id="tableColumnIndicator"></span></span><button id="tableNextColumns" type="button" aria-label="次のイベント">›</button></div></div>
+      <div id="transitionScroll" class="transition-scroll"><p id="tableEmpty" hidden>遷移を追加するとイベント列が生成されます。</p><table id="transitionMatrix" aria-label="状態とイベントの対応表"></table>
+      <details id="detachedNotes" hidden><summary>図から対応が外れた補足（保持済み）</summary><div id="detachedNoteList"></div></details></div>
+    </section>
     <section id="mermaidWorkspace" role="tabpanel" aria-labelledby="mermaidMode" hidden><section id="codePanel" class="code"><label for="source">Mermaid</label><textarea id="source" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Mermaidコード"></textarea><div id="codeStatus" role="status"></div></section><section class="previewPanel" aria-label="Mermaid公式プレビュー"><div class="previewHeader"><span>Mermaid Preview</span><span id="previewStatus" role="status"></span></div><iframe id="official" title="Mermaid公式プレビュー" sandbox="allow-scripts"></iframe></section></section>
   </section>
-  <footer><span id="saveWarning" class="error" role="alert" hidden>別タブとの競合を防ぐため自動保存を停止しています。編集内容をJSON保存し、他のタブを閉じて再読み込みしてください。</span><span id="status" role="status">図形を選択して＋・Enterで連続作図</span><span>Ver.4.1.1 · <a href="https://github.com/chuta2323/sadamaru/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></span></footer>
+  <footer><span id="saveWarning" class="error" role="alert" hidden>別タブとの競合を防ぐため自動保存を停止しています。編集内容をJSON保存し、他のタブを閉じて再読み込みしてください。</span><span id="status" role="status">図形を選択して＋・Enterで連続作図</span><span>Ver.4.2.0 · <a href="https://github.com/chuta2323/sadamaru/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></span></footer>
 </main>
+<dialog id="tableNoteDialog" aria-labelledby="tableNoteHeading"><div class="dialog-head"><h2 id="tableNoteHeading"></h2></div><label for="tableNoteText">補足（空欄で削除）</label><textarea id="tableNoteText" rows="7" maxlength="4000"></textarea><p id="tableNoteError" role="alert"></p><div class="table-note-actions"><button id="tableNoteCancel" type="button">キャンセル</button><button id="tableNoteSave" type="button">反映</button></div></dialog>
 <dialog id="inspector" aria-label="図形・接続のプロパティ"><div class="dialog-head"><h2>プロパティ</h2><button id="closeInspector" type="button" class="icon-button" aria-label="閉じる" title="閉じる" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><label>テキスト<textarea id="label" rows="3" maxlength="1000"></textarea></label><label id="membersBox" hidden>属性・操作<textarea id="members" rows="3"></textarea></label><label id="routeBox" hidden>経路<select id="edgeRoute"><option value="orthogonal">直交</option><option value="straight">直線</option></select></label><button id="apply">反映</button></dialog>
 <dialog id="helpDialog" aria-labelledby="helpHeading"><div class="dialog-head"><h2 id="helpHeading">キーボードショートカット</h2><button id="closeHelp" type="button" class="icon-button" aria-label="閉じる" title="閉じる" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
 <dl><dt>接続先を追加</dt><dd>Enter</dd><dt>分岐／シーケンス図の参加者追加</dt><dd>Shift + Enter</dd><dt>選択・編集中の図形／接続線の種類を変更</dt><dd>Tab / Shift + Tab</dd><dt>編集中の文字を改行</dt><dd>Alt・Option + Enter</dd><dt>直接編集</dt><dd>F2 / ダブルクリック</dd><dt>クラスの属性・操作を編集</dt><dd>Shift + F2 / 下段をダブルクリック</dd><dt>入力確定</dt><dd>Ctrl・Cmd + Enter</dd><dt>入力を破棄・選択解除</dt><dd>Esc</dd><dt>複製</dt><dd>Ctrl・Cmd + D</dd><dt>削除</dt><dd>Delete</dd><dt>元に戻す / やり直す</dt><dd>Ctrl・Cmd + Z / Shift + Z</dd><dt>JSON保存</dt><dd>Ctrl・Cmd + S</dd><dt>PNGコピー</dt><dd>Ctrl・Cmd + Shift + C</dd></dl></dialog>
-<script type="module" src="./app.mjs?v=4.1.1"></script>
+<script type="module" src="./app.mjs?v=4.2.0"></script>
 </body></html>

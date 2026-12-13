@@ -1,11 +1,13 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.1.1";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.1.1";
-import {createPreview} from "./mermaid-preview.mjs?v=4.1.1";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.0";
+import {createPreview} from "./mermaid-preview.mjs?v=4.2.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
 const MAX_HISTORY=50,MAX_SOURCE=100000,MAX_COORD=12000;
+const MAX_TABLE_NOTE=4000,MAX_TABLE_NOTES=1000,MAX_TABLE_NOTE_BYTES=200000,TABLE_ROWS=25,TABLE_COLUMNS=12;
+let tableRowPage=0,tableColumnPage=0,tableNoteTarget=null;
 const $=id=>document.getElementById(id),canvas=$("canvas"),source=$("source"),surface=$("surface");
 let state={source:example("flow"),positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)},graph=null,selection=null,drag=null;
 let undo=[],redo=[],timer=null,storageBlocked=false,copying=false,lastSaved=null,lastTap=null;
@@ -62,13 +64,49 @@ function routeMap(value){
   }
   return out;
 }
+/** @brief Validate optional supplemental table annotations, rejecting malformed data without discarding it.
+ * @param [in] value Saved annotations.
+ * @return Validated annotations.
+ */
+function transitionNotes(value){
+  if(value===undefined)return [];
+  if(!Array.isArray(value)||value.length>MAX_TABLE_NOTES||JSON.stringify(value).length>MAX_TABLE_NOTE_BYTES)throw Error("状態遷移表の補足が多すぎます。");
+  const keys=new Set(),notes=[];
+  for(const n of value){
+    if(!n||typeof n.from!=="string"||!/^[A-Za-z_][A-Za-z0-9_]*$/.test(n.from)||typeof n.event!=="string"||typeof n.stateName!=="string"||typeof n.text!=="string"||n.text.length>MAX_TABLE_NOTE||typeof n.detached!=="boolean")throw Error("状態遷移表の補足形式が不正です。");
+    const key=JSON.stringify([n.from,n.event]);
+    if(!n.detached&&keys.has(key))throw Error("状態遷移表の補足が重複しています。");
+    if(!n.detached){keys.add(key);}
+    notes.push({from:n.from,event:n.event,stateName:n.stateName,text:n.text,detached:n.detached});
+  }
+  return notes;
+}
+/** @brief Preserve annotations whose state or event was removed, without assigning them to a different cell.
+ * @param [in] next Successfully parsed graph.
+ */
+function reconcileTransitionNotes(next){
+  if(!state.transitionNotes?.length)return;
+  const table=next.type==="state"?transitionTable(next):null;
+  const rows=new Set(table?.rows.map(n=>n.id)??[]),events=new Set(table?.events??[]);
+  for(const note of state.transitionNotes){
+    if(note.detached)continue;
+    if(!rows.has(note.from)||!events.has(note.event)){
+      note.detached=true;
+    }else{
+      note.stateName=table.names.get(note.from);
+    }
+  }
+}
 /** @brief Validate an imported project without touching the old editor's data.
  * @param [in] value Imported object.
  * @return Next project.
  */
 function project(value){
   if(!value||value.version!==3||typeof value.source!=="string"||value.source.length>MAX_SOURCE)throw Error("対応する図面JSON形式（version: 3）ではありません。");
-  return {source:value.source,positions:coordinates(value.positions,true),labels:coordinates(value.labels),routes:routeMap(value.routes)};
+  const result={source:value.source,positions:coordinates(value.positions,true),labels:coordinates(value.labels),routes:routeMap(value.routes)};
+  const notes=transitionNotes(value.transitionNotes);
+  if(notes.length){result.transitionNotes=notes;}
+  return result;
 }
 /** @brief Serialize the working state for undo and persistence.
  * @return State snapshot.
@@ -473,6 +511,7 @@ function zoomAt(scale,x=surface.clientWidth/2,y=surface.clientHeight/2){
  */
 function controls(){
   const editable=!!graph,type=graph?.type??detectType(state.source);
+  $("tableMode").hidden=graph?.type!=="state";$("tableCsv").hidden=graph?.type!=="state";
   for(const button of $("diagramTypes").querySelectorAll("button")){
     button.setAttribute("aria-pressed",String(button.dataset.type===type));
   }
@@ -520,8 +559,12 @@ function rebuild(parsed=null,parseError=null){
     canvas.replaceChildren();
     status("codeStatus",error.message+" コードは保持されます。",true);
   }
+  if(mode==="table"&&graph?.type!=="state"){
+    setMode(graph?"diagram":"mermaid");
+  }
   controls();persist();
   if(mode==="mermaid"){official.render(state.source);}
+  if(mode==="table"){renderTransitionTable();}
 }
 /** @brief Transfer geometry to unchanged relations in source order, including duplicates.
  * @param [in] old Previous parsed graph.
@@ -575,6 +618,7 @@ function flush(){
     parseError=error;
   }
   if(next){
+    reconcileTransitionNotes(next);
     const old=lastValidGraph;
     if(old&&old.type===next.type){
       remapRelations(old,next);
@@ -597,7 +641,7 @@ function edit(change){
     change(next);
     const code=serialize(next);const parsed=parse(code);
     if(parsed.nodes.length!==next.nodes.length||parsed.edges.length!==next.edges.length){throw Error("Mermaidに変換できない図形・接続があります。");}
-    state.source=code;source.value=code;remember(before);rebuild(parsed);return true;
+    state.source=code;source.value=code;reconcileTransitionNotes(parsed);remember(before);rebuild(parsed);return true;
   }catch(error){
     state=project(JSON.parse(before));selection=previousSelection;source.value=state.source;rebuild();status("status",error.message,true);return false;
   }
@@ -1412,20 +1456,25 @@ $("edgeRoute").onchange=()=>{
 function setMode(next){
   if(drag)return;
   finishInline(true);flush();
+  if(next==="table"&&graph?.type!=="state")return;
   mode=next;
   const diagram=mode==="diagram";
-  $("workspace").hidden=!diagram;$("mermaidWorkspace").hidden=diagram;$("drawingTools").hidden=!diagram;
-  $("diagramMode").setAttribute("aria-pressed",String(diagram));$("mermaidMode").setAttribute("aria-pressed",String(!diagram));
-  $("diagramMode").setAttribute("aria-selected",String(diagram));$("mermaidMode").setAttribute("aria-selected",String(!diagram));
+  $("workspace").hidden=!diagram;$("mermaidWorkspace").hidden=mode!=="mermaid";$("tableWorkspace").hidden=mode!=="table";$("drawingTools").hidden=!diagram;
+  for(const [id,value] of [["diagramMode","diagram"],["mermaidMode","mermaid"],["tableMode","table"]]){
+    $(id).setAttribute("aria-pressed",String(mode===value));$(id).setAttribute("aria-selected",String(mode===value));
+  }
   closeMenus();
   $("svgSave").hidden=!diagram;$("pngCopy").hidden=!diagram;
   controls();
   if(diagram){
     render();viewport();
-  }else{
+  }else if(mode==="mermaid"){
     official.render(state.source);
+  }else{
+    renderTransitionTable();
   }
 }
+$("tableMode").onclick=()=>setMode("table");
 $("diagramMode").onclick=()=>setMode("diagram");
 $("mermaidMode").onclick=()=>setMode("mermaid");
 $("minus").onclick=()=>zoomAt(view.scale/1.25);
@@ -1619,6 +1668,10 @@ $("file").onchange=async e=>{
   }catch(error){status("status",error.message,true);}
 };
 $("save").onclick=()=>{flush();download("sadamaru.json","application/json",JSON.stringify(JSON.parse(snapshot()),null,2));};
+$("tableCsv").onclick=()=>{
+  flush();if(graph?.type!=="state")return;
+  download("state-transitions.csv","text/csv;charset=utf-8",transitionCsv(transitionTable(graph),activeTransitionNotes()));
+};
 $("sourceSave").onclick=()=>{flush();download("sadamaru.mmd","text/plain;charset=utf-8",state.source);};
 $("svgSave").onclick=()=>{try{download("sadamaru.svg","image/svg+xml",exportDrawing().source);}catch(error){status("status",error.message,true);}};
 $("pngCopy").onclick=async()=>{
@@ -1655,6 +1708,91 @@ document.addEventListener("keydown",e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();$("save").click();}
   if(e.key==="Escape"){lastTap=null;if(drag){const d=drag;drag=null;if(d.kind==="pan"){view=d.view;}else if(d.before){state=project(JSON.parse(d.before));rebuild();}if(canvas.hasPointerCapture(d.pointer)){canvas.releasePointerCapture(d.pointer);}}selection=null;render();controls();}
 });
+/** @brief Index active annotations by their stable state/event identity.
+ * @return Active note texts.
+ */
+function activeTransitionNotes(){
+  return new Map((state.transitionNotes??[]).filter(n=>!n.detached).map(n=>[JSON.stringify([n.from,n.event]),n.text]));
+}
+/** @brief Open a cell annotation or a detached note for editing.
+ * @param [in] from State ID.
+ * @param [in] event Event text.
+ * @param [in] stateName Display name.
+ * @param [in] index Existing annotation index, or -1.
+ */
+function openTableNote(from,event,stateName,index=-1){
+  tableNoteTarget={from,event,stateName,index};
+  $("tableNoteHeading").textContent=stateName+" / "+(event||"（イベントなし）");
+  $("tableNoteText").value=index>=0?state.transitionNotes[index].text:"";
+  $("tableNoteError").textContent="";
+  $("tableNoteDialog").showModal();$("tableNoteText").focus();
+}
+/** @brief Render bounded pages of the derived matrix and retain disconnected annotations visibly. */
+function renderTransitionTable(){
+  if(graph?.type!=="state")return;
+  const table=transitionTable(graph),notes=state.transitionNotes??[],active=activeTransitionNotes();
+  const rowPages=Math.max(1,Math.ceil(table.rows.length/TABLE_ROWS)),columnPages=Math.max(1,Math.ceil(table.events.length/TABLE_COLUMNS));
+  tableRowPage=Math.min(tableRowPage,rowPages-1);tableColumnPage=Math.min(tableColumnPage,columnPages-1);
+  const rows=table.rows.slice(tableRowPage*TABLE_ROWS,(tableRowPage+1)*TABLE_ROWS),events=table.events.slice(tableColumnPage*TABLE_COLUMNS,(tableColumnPage+1)*TABLE_COLUMNS);
+  const element=$("transitionMatrix"),head=document.createElement("thead"),body=document.createElement("tbody"),header=document.createElement("tr");
+  const corner=document.createElement("th");corner.scope="col";corner.textContent="現在の状態 / イベント";header.append(corner);
+  for(const event of events){
+    const th=document.createElement("th");th.scope="col";th.textContent=event||"（イベントなし）";header.append(th);
+  }
+  head.append(header);
+  for(const row of rows){
+    const tr=document.createElement("tr"),th=document.createElement("th");th.scope="row";th.textContent=table.names.get(row.id);tr.append(th);
+    for(const event of events){
+      const key=JSON.stringify([row.id,event]),td=document.createElement("td"),button=document.createElement("button"),value=document.createElement("span");
+      button.type="button";button.className="transition-cell";button.dataset.state=row.id;button.dataset.event=event;
+      button.setAttribute("aria-label",table.names.get(row.id)+" / "+(event||"イベントなし")+" の補足を編集");
+      value.className="transition-value";value.textContent=transitionCell(table,row.id,event);button.append(value);
+      const note=active.get(key),supplement=document.createElement("span");
+      supplement.className="transition-note";supplement.textContent=note||"＋ 補足";button.append(supplement);
+      button.onclick=()=>openTableNote(row.id,event,table.names.get(row.id),notes.findIndex(n=>!n.detached&&n.from===row.id&&n.event===event));
+      td.append(button);tr.append(td);
+    }
+    body.append(tr);
+  }
+  element.replaceChildren(head,body);
+  $("tableEmpty").hidden=table.events.length>0;
+  $("tableRowIndicator").textContent=(tableRowPage+1)+" / "+rowPages;
+  $("tableColumnIndicator").textContent=(tableColumnPage+1)+" / "+columnPages;
+  $("tablePrevRows").disabled=tableRowPage===0;$("tableNextRows").disabled=tableRowPage+1>=rowPages;
+  $("tablePrevColumns").disabled=tableColumnPage===0;$("tableNextColumns").disabled=tableColumnPage+1>=columnPages;
+  $("tableRowsPager").hidden=rowPages<=1;$("tableColumnsPager").hidden=columnPages<=1;
+  const detached=$("detachedNotes"),list=$("detachedNoteList");list.replaceChildren();
+  for(const [index,note] of notes.entries()){
+    if(!note.detached)continue;
+    const button=document.createElement("button");
+    button.type="button";button.className="detached-note";button.textContent=note.stateName+" ("+note.from+") / "+(note.event||"イベントなし")+"\n"+note.text;
+    button.onclick=()=>openTableNote(note.from,note.event,note.stateName,index);list.append(button);
+  }
+  detached.hidden=!list.childElementCount;
+}
+for(const [id,delta,axis] of [["tablePrevRows",-1,"row"],["tableNextRows",1,"row"],["tablePrevColumns",-1,"column"],["tableNextColumns",1,"column"]]){
+  $(id).onclick=()=>{
+    if(axis==="row"){tableRowPage+=delta;}else{tableColumnPage+=delta;}
+    renderTransitionTable();$("transitionScroll").scrollTop=0;$("transitionScroll").scrollLeft=0;
+  };
+}
+$("tableNoteCancel").onclick=()=>$("tableNoteDialog").close();
+$("tableNoteSave").onclick=()=>{
+  if(!tableNoteTarget)return;
+  const {from,event,stateName,index}=tableNoteTarget,text=$("tableNoteText").value.trim(),before=snapshot(),notes=structuredClone(state.transitionNotes??[]);
+  if(index>=0){
+    if(text){notes[index].text=text;}else{notes.splice(index,1);}
+  }else if(text){
+    notes.push({from,event,stateName,text,detached:false});
+  }
+  try{
+    const valid=transitionNotes(notes);
+    if(valid.length){state.transitionNotes=valid;}else{delete state.transitionNotes;}
+    remember(before);persist();$("tableNoteDialog").close();controls();renderTransitionTable();
+  }catch(error){
+    $("tableNoteError").textContent=error.message;
+  }
+};
 /** @brief Fit the visible drawing without changing saved coordinates. */
 function fitDrawing(){
   if(!graph||drag||!graph.nodes.length)return;

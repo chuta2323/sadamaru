@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.1\.1/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.0/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.1.1")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.2.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.1.1"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.2.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.1.1")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.0")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.1.1";
+    const path="./icons/icon-"+dimension+".png?v=4.2.0";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -609,6 +609,34 @@ try{
   await page.locator("#mermaidMode").click();
   await frame.locator("#diagram svg").getByText("+stop()",{exact:true}).first().waitFor({timeout:30000});
   assert.equal(await frame.locator("#error").textContent(),"");
+  // Derived state matrix: multiple transitions, undefined cells, notes, history, reload and detachment.
+  const stateChart='stateDiagram-v2\n [*] --> A\n A --> B : start [ready] / init()\n A --> C : start [fault] / report()\n B --> A : stop\n C --> [*]';
+  await source.fill(stateChart);await page.locator("#diagramMode").click();
+  await page.locator("#tableMode").click();assert.equal(await page.locator("#workspace").isVisible(),false);
+  const startCell=page.locator('#transitionMatrix [data-state="A"][data-event="start"]'),emptyCell=page.locator('#transitionMatrix [data-state="A"][data-event="stop"]');
+  assert.match(await startCell.textContent(),/B[\s\S]*C/);
+  assert.match(await emptyCell.textContent(),/—/);
+  await startCell.click();await page.locator("#tableNoteText").fill("詳細な手順\n安全確認");await page.locator("#tableNoteSave").click();
+  assert.match(await startCell.textContent(),/安全確認/);
+  await emptyCell.click();await page.locator("#tableNoteText").fill("停止中は無視");await page.locator("#tableNoteSave").click();
+  assert.match(await emptyCell.textContent(),/停止中は無視/);
+  assert.equal(await source.inputValue(),stateChart);
+  await page.locator("#undo").click();assert.doesNotMatch(await emptyCell.textContent(),/停止中は無視/);
+  await page.locator("#redo").click();assert.match(await emptyCell.textContent(),/停止中は無視/);
+  const annotated=await readState();assert.equal(annotated.transitionNotes.length,2);
+  await page.reload();await page.locator("#tableMode").click();assert.match(await startCell.textContent(),/安全確認/);
+  await page.locator("#exportMenu").click();
+  const csvPromise=page.waitForEvent("download");await page.locator("#tableCsv").click();const csvFile=await csvPromise;
+  assert.equal(csvFile.suggestedFilename(),"state-transitions.csv");
+  const csvStream=await csvFile.createReadStream(),csvChunks=[];for await(const chunk of csvStream){csvChunks.push(chunk);}
+  assert.match(Buffer.concat(csvChunks).toString("utf8"),/安全確認/);
+  await page.locator("#mermaidMode").click();await source.fill(stateChart.replace("start [ready]","begin [ready]").replace("start [fault]","begin [fault]"));
+  await page.locator("#tableMode").click();await page.locator("#detachedNotes").waitFor({state:"visible"});
+  await page.locator("#detachedNotes summary").click();assert.match(await page.locator("#detachedNoteList").textContent(),/安全確認/);
+  assert.match(await emptyCell.textContent(),/停止中は無視/);
+  await page.locator("#undo").click();assert.match(await startCell.textContent(),/安全確認/);
+  await page.locator("#mermaidMode").click();await source.fill("flowchart TD\n X --> Y");await page.locator("#diagramMode").click();
+  assert.equal(await page.locator("#tableMode").isVisible(),false);
   // Independent tabs share one autosave slot, while their editable documents stay independent.
   const writerContext=await browser.newContext(),writer=await writerContext.newPage();
   await writer.goto("http://127.0.0.1:8765/");
