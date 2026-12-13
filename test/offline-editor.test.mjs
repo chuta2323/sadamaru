@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.0/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.1/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.2.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.2.1")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.2.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.2.1"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.1")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.2.0";
+    const path="./icons/icon-"+dimension+".png?v=4.2.1";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -637,6 +637,36 @@ try{
   await page.locator("#undo").click();assert.match(await startCell.textContent(),/安全確認/);
   await page.locator("#mermaidMode").click();await source.fill("flowchart TD\n X --> Y");await page.locator("#diagramMode").click();
   assert.equal(await page.locator("#tableMode").isVisible(),false);
+  // Double-click a connector itself, including the bend handle that appears after selection.
+  for(const [code,initial,expected] of [
+    ['flowchart TD\n A --> B',"",/A -->\|new label\| B/],
+    ['classDiagram\n A --> B : old',"old",/A --> B : new label/],
+    ['stateDiagram-v2\n A --> B',"",/A --> B : new label/],
+    ['sequenceDiagram\n A->>B: old',"old",/A->>B: new label/]
+  ]){
+    await page.locator("#mermaidMode").click();await source.fill(code);
+    await page.locator("#diagramMode").click();await page.locator("#zoom").click();
+    const connector=page.locator('#canvas .edge[data-edge="e0"] polyline').last();
+    const clickPoint=await connector.evaluate(el=>{
+      const p=el.getPointAtLength(el.getTotalLength()/2),q=p.matrixTransform(el.getScreenCTM());
+      return {x:q.x,y:q.y};
+    });
+    await page.mouse.click(clickPoint.x,clickPoint.y);
+    assert.equal(await input.isVisible(),false);
+    const beforeConnector=await readState();
+    await page.mouse.click(clickPoint.x,clickPoint.y);
+    await input.waitFor({state:"visible"});assert.equal(await input.inputValue(),initial);
+    await input.fill("new label");await input.press("Control+Enter");
+    assert.match(await source.inputValue(),expected);
+    const afterConnector=await readState();
+    assert.deepEqual(afterConnector.routes,beforeConnector.routes);
+    assert.deepEqual(afterConnector.labels,beforeConnector.labels);
+    await page.locator("#undo").click();assert.deepEqual(await readState(),beforeConnector);
+    await page.locator("#redo").click();assert.deepEqual(await readState(),afterConnector);
+    await page.mouse.dblclick(clickPoint.x,clickPoint.y);
+    await input.waitFor({state:"visible"});assert.equal(await input.inputValue(),"new label");
+    await input.fill("discard");await input.press("Escape");assert.deepEqual(await readState(),afterConnector);
+  }
   // Independent tabs share one autosave slot, while their editable documents stay independent.
   const writerContext=await browser.newContext(),writer=await writerContext.newPage();
   await writer.goto("http://127.0.0.1:8765/");

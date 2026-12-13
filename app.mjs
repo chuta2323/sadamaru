@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.0";
-import {createPreview} from "./mermaid-preview.mjs?v=4.2.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.1";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.1";
+import {createPreview} from "./mermaid-preview.mjs?v=4.2.1";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -1548,6 +1548,7 @@ canvas.addEventListener("pointerdown",e=>{
   const endpoint=target.closest("[data-reconnect]");
   const before=snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
   if(bend&&e.altKey){
+    lastTap=null;
     const id=bend.dataset.bend,points=[...(state.routes[id]?.points??[])],corner=diagramPaths(rectangles()).get(id)?.[Number(bend.dataset.index)];
     const index=points.findIndex(p=>p.x===corner?.x&&p.y===corner?.y);
     if(index>=0){
@@ -1577,7 +1578,10 @@ canvas.addEventListener("pointerdown",e=>{
       const origin=node?rectangles().get(node):state.labels[id]??{x:0,y:0};
       if(!origin)return;
       drag={...common,kind:node?"node":"label",id,origin:{x:origin.x,y:origin.y},members:!!target.closest("[data-class-members]")};
-    }else{render();controls();return;}
+    }else{
+      // Track the click across SVG redraws; the second click may hit a newly visible bend handle.
+      drag={...common,kind:"edge",id};
+    }
   }else{
     selection=null;drag={...common,kind:"pan",view:{...view},clientX:e.clientX,clientY:e.clientY};
   }
@@ -1588,6 +1592,7 @@ canvas.addEventListener("pointermove",e=>{
   const p=point(e,drag.matrix),dx=p.x-drag.start.x,dy=p.y-drag.start.y;
   if(!drag.moved&&Math.hypot(dx,dy)*view.scale<4)return;
   drag.moved=true;
+  if(drag.kind==="edge")return;
   if(drag.kind==="pan"){
     view.x=drag.view.x-(e.clientX-drag.clientX)/view.scale;view.y=drag.view.y-(e.clientY-drag.clientY)/view.scale;scheduleDragPaint();return;
   }
@@ -1632,16 +1637,28 @@ canvas.addEventListener("pointerup",e=>{
   if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
   const d=drag;drag=null;
   if(d.kind==="connect"){
+    lastTap=null;
     const hit=graph&&hitPort(point(e));if(d.moved&&hit){connect(d.id,hit.id,d.port,hit.port);}else{render();}
-  }else if(d.kind==="reconnect"){
+  }else if(d.kind==="reconnect"&&d.moved){
+    lastTap=null;
     const hit=graph&&hitPort(point(e));
-    if(d.moved&&hit){reconnect(d.id,d.side,hit);}else{render();}
+    if(hit){reconnect(d.id,d.side,hit);}else{render();}
   }else if(d.kind==="pan"){lastTap=null;viewport();controls();}
-  else if(d.moved){lastTap=null;render();remember(d.before);persist();controls();}
-  else if(d.kind==="node"||d.kind==="label"){
-    const now=performance.now();
-    if(lastTap?.id===d.id&&lastTap.kind===d.kind&&lastTap.members===d.members&&now-lastTap.time<420){lastTap=null;startInline(d.kind==="node"?"node":"edge",d.id,d.members);}
-    else{lastTap={id:d.id,kind:d.kind,members:d.members,time:now};}
+  else if(d.moved){
+    lastTap=null;render();
+    if(d.kind!=="edge"){remember(d.before);persist();}
+    controls();
+  }else if(["node","edge","label","bend","reconnect"].includes(d.kind)){
+    const now=performance.now(),kind=d.kind==="node"?"node":"edge",members=kind==="node"&&!!d.members;
+    const same=lastTap?.id===d.id&&lastTap.kind===kind&&lastTap.members===members&&now-lastTap.time<420;
+    const nearby=same&&Math.hypot(lastTap.x-e.clientX,lastTap.y-e.clientY)<=12;
+    if(nearby){
+      lastTap=null;startInline(kind,d.id,members);
+    }else{
+      lastTap={id:d.id,kind,members,time:now,x:e.clientX,y:e.clientY};
+    }
+  }else{
+    lastTap=null;
   }
   positionDrawingControls();
 });
