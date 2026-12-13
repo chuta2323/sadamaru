@@ -54,9 +54,9 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.0.0")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.0.0-r1")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.0.0"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.0.0-r1"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
   assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.0.0")));
@@ -523,6 +523,37 @@ try{
   assert.deepEqual(await readState(),beforeFit);
   await page.locator("#undo").click();
   assert.doesNotMatch(await source.inputValue(),/RenamedClass/);
+  // Independent tabs share one autosave slot, while their editable documents stay independent.
+  const writerContext=await browser.newContext(),writer=await writerContext.newPage();
+  await writer.goto("http://127.0.0.1:8765/");
+  const fixture={version:3,source:"flowchart TD\n A -->|one| B\n A -->|two| B",positions:{},labels:{e0:{x:10,y:20},e1:{x:30,y:40}},routes:{e0:{points:[{x:140,y:240}]}}};
+  writer.once("dialog",dialog=>dialog.accept());
+  await writer.locator("#file").setInputFiles({name:"routes.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
+  const saved=()=>writer.evaluate(()=>JSON.parse(localStorage.getItem("modelium.next.v1")));
+  await writer.waitForFunction(()=>JSON.parse(localStorage.getItem("modelium.next.v1"))?.source.includes("|two|"));
+  const original=await saved(),peer=await writerContext.newPage();
+  await peer.goto(writer.url());await peer.locator("#saveWarning").waitFor();
+  await peer.locator("#mermaidMode").click();
+  await peer.locator("#source").fill("flowchart TD\n X --> Y");
+  await peer.locator("#diagramMode").click();await peer.locator('[data-node="X"]').waitFor();
+  assert.deepEqual(await saved(),original);
+  await writer.locator("#mermaidMode").click();
+  const renamed="flowchart TD\n A -->|two| B\n A -->|new| B";
+  await writer.locator("#source").fill(renamed);await writer.locator("#diagramMode").click();
+  const renamedState=await saved();
+  assert.deepEqual(renamedState.routes.e1,original.routes.e0);
+  assert.deepEqual(renamedState.labels,{e0:original.labels.e1,e1:original.labels.e0});
+  await writer.locator("#undo").click();assert.deepEqual(await saved(),original);
+  await writer.locator("#redo").click();assert.deepEqual(await saved(),renamedState);
+  await writer.locator("#mermaidMode").click();
+  await writer.locator("#source").fill(renamed.replace("|two|","|left|").replace("|new|","|right|"));
+  await writer.locator("#diagramMode").click();
+  assert.deepEqual((await saved()).labels,{});assert.deepEqual((await saved()).routes,{});
+  await writer.close();await peer.reload();
+  await peer.locator("#mermaidMode").click();await peer.locator("#source").fill("flowchart TD\n X --> Z");
+  await peer.locator("#diagramMode").click();
+  await peer.waitForFunction(()=>JSON.parse(localStorage.getItem("modelium.next.v1")).source.includes("X --> Z"));
+  await writerContext.close();
   // Touch emulation: pinch must change only the viewport, not the document.
   const touchContext=await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844},serviceWorkers:"allow"});
   const touchPage=await touchContext.newPage();

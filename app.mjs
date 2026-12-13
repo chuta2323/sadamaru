@@ -8,9 +8,10 @@ const STORAGE_KEY="modelium.next.v1";
 const MAX_HISTORY=50,MAX_SOURCE=100000,MAX_COORD=12000;
 const $=id=>document.getElementById(id),canvas=$("canvas"),source=$("source"),surface=$("surface");
 let state={source:example("flow"),positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)},graph=null,selection=null,drag=null;
-let undo=[],redo=[],timer=null,storageBlocked=false,copying=false,lastSaved="",lastTap=null;
+let undo=[],redo=[],timer=null,storageBlocked=false,copying=false,lastSaved=null,lastTap=null;
 let view={x:0,y:0,scale:1},inline=null,mode="diagram",lastValidGraph=null,edgeOp="-->";
 let lastFlowKind=null;
+let canAutosave=!navigator.locks,releaseWriter=null;
 const touches=new Map();
 let pinch=null;
 let rectangleCache=null,pathCache=null,dragFrame=0,dragPreview=null;
@@ -83,8 +84,16 @@ function remember(before){
 /** @brief Persist only when the project changed.
  */
 function persist(){
-  if(storageBlocked)return;
-  try{const value=snapshot();if(value!==lastSaved){localStorage.setItem(STORAGE_KEY,value);lastSaved=value;}}
+  if(storageBlocked||!canAutosave||!$("saveWarning").hidden)return;
+  try{
+    const value=snapshot();
+    if(value===lastSaved)return;
+    if(localStorage.getItem(STORAGE_KEY)!==lastSaved){
+      $("saveWarning").hidden=false;
+      return;
+    }
+    localStorage.setItem(STORAGE_KEY,value);lastSaved=value;
+  }
   catch{status("status","自動保存できません。JSONで保存してください。",true);}
 }
 /** @brief Restore a history state and refresh the editor.
@@ -357,6 +366,17 @@ function render(){
   dragPreview=null;
   if(!graph||mode!=="diagram"){positionDrawingControls();return;}
   draw(canvas,true);
+  if(drag?.kind==="node"&&graph.type!=="sequence"){
+    const map=rectangles(),paths=diagramPaths(map);
+    drag.graphic=canvas.querySelector('[data-node="'+CSS.escape(drag.id)+'"]');
+    drag.paintOrigin=map.get(drag.id);
+    drag.incident=[];
+    for(const edge of graph.edges){
+      if(edge.from!==drag.id&&edge.to!==drag.id)continue;
+      const lines=canvas.querySelectorAll('.edge[data-edge="'+edge.id+'"] polyline');
+      drag.incident.push({edge,lines,points:paths.get(edge.id)});
+    }
+  }
   if(drag?.kind==="label"){
     drag.labelGraphic=canvas.querySelector('[data-label="'+drag.id+'"]');
     drag.labelPaintOrigin=state.labels[drag.id]??{x:0,y:0};
@@ -396,6 +416,17 @@ function scheduleDragPaint(){
     }else if(dragPreview&&(drag.kind==="connect"||drag.kind==="reconnect")){
       const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
       if(p){dragPreview.setAttribute("points",p.x+","+p.y+" "+drag.end.x+","+drag.end.y);}
+    }else if(drag.kind==="node"&&drag.graphic){
+      const p=state.positions[drag.id],dx=p.x-drag.paintOrigin.x,dy=p.y-drag.paintOrigin.y;
+      drag.graphic.setAttribute("transform","translate("+dx+" "+dy+")");
+      // Preview attached endpoints. Resolve obstacles and final label positions on release.
+      for(const {edge,lines,points} of drag.incident){
+        const coords=points.map((point,i)=>{
+          const move=(i===0&&edge.from===drag.id)||(i===points.length-1&&edge.to===drag.id);
+          return move?(point.x+dx)+","+(point.y+dy):point.x+","+point.y;
+        }).join(" ");
+        for(const line of lines){line.setAttribute("points",coords);}
+      }
     }else if(drag.kind==="label"&&drag.labelGraphic){
       const p=state.labels[drag.id],origin=drag.labelPaintOrigin;
       drag.labelGraphic.setAttribute("transform","translate("+(p.x-origin.x)+" "+(p.y-origin.y)+")");
@@ -479,10 +510,25 @@ function remapRelations(old,next){
     if(!buckets.has(id)){buckets.set(id,{edges:[],index:0});}
     buckets.get(id).edges.push(edge);
   }
-  const labels=Object.create(null),routes=Object.create(null);
+  const matches=new Map(),remaining=new Set(old.edges);
   for(const edge of next.edges){
     const bucket=buckets.get(key(edge)),match=bucket?.edges[bucket.index++];
-    if(!match)continue;
+    if(match){matches.set(edge,match);remaining.delete(match);}
+  }
+  // A renamed parallel edge is identifiable only when one candidate remains on each side.
+  const groups=new Map();
+  for(const [side,edges] of [["before",remaining],["after",next.edges.filter(e=>!matches.has(e))]]){
+    for(const edge of edges){
+      const id=JSON.stringify([edge.from,edge.to,edge.op]);
+      if(!groups.has(id)){groups.set(id,{before:[],after:[]});}
+      groups.get(id)[side].push(edge);
+    }
+  }
+  for(const {before,after} of groups.values()){
+    if(before.length===1&&after.length===1){matches.set(after[0],before[0]);}
+  }
+  const labels=Object.create(null),routes=Object.create(null);
+  for(const [edge,match] of matches){
     if(Object.hasOwn(state.labels,match.id)){labels[edge.id]=state.labels[match.id];}
     if(Object.hasOwn(state.routes,match.id)){routes[edge.id]=state.routes[match.id];}
   }
@@ -1552,9 +1598,27 @@ $("properties").onclick=openProperties;
 $("closeInspector").onclick=()=>$("inspector").close();
 $("shortcutHelp").onclick=()=>{closeMenus();$("helpDialog").showModal();};
 $("closeHelp").onclick=()=>$("helpDialog").close();
-try{const saved=localStorage.getItem(STORAGE_KEY);if(saved){state=project(JSON.parse(saved));lastSaved=saved;}}
+/** @brief Reserve the autosave slot until this editor leaves the page. */
+function acquireWriter(){
+  if(!navigator.locks)return;
+  navigator.locks.request(STORAGE_KEY,{ifAvailable:true},async lock=>{
+    if(!lock){
+      $("saveWarning").hidden=false;
+      return;
+    }
+    canAutosave=true;
+    persist();
+    await new Promise(resolve=>{releaseWriter=resolve;});
+  }).catch(()=>{$("saveWarning").hidden=false;});
+}
+window.addEventListener("storage",event=>{
+  if(event.storageArea===localStorage&&(event.key===STORAGE_KEY||event.key===null)&&localStorage.getItem(STORAGE_KEY)!==lastSaved){
+    $("saveWarning").hidden=false;
+  }
+});
+try{lastSaved=localStorage.getItem(STORAGE_KEY);if(lastSaved){state=project(JSON.parse(lastSaved));}}
 catch{storageBlocked=true;status("status","以前の自動保存を保護しています。JSON保存してください。",true);}
-source.value=state.source;rebuild();
+source.value=state.source;rebuild();acquireWriter();
 if(!graph){setMode("mermaid");}
 window.addEventListener("resize",()=>{if(graph){viewport();}});
 /** @brief Keep the editor within the visual viewport when a mobile keyboard opens. */
@@ -1571,7 +1635,13 @@ new ResizeObserver(()=>{
   const r=inline?.kind==="draft"?inline.rect:inline?.kind==="node"?rectangles().get(inline.id):null;
   if(r){reveal(r);}else if(inline?.kind==="message"){revealMessage();}else{viewport();}
 }).observe(surface);
-window.addEventListener("pagehide",()=>{finishInline(true);flush();});
+window.addEventListener("pagehide",()=>{
+  finishInline(true);flush();
+  if(releaseWriter){
+    canAutosave=false;releaseWriter();releaseWriter=null;
+  }
+});
+window.addEventListener("pageshow",event=>{if(event.persisted){acquireWriter();}});
 
 /** @brief Register offline support and retire the old editor's worker without changing saved drawings. */
 async function registerOfflineSupport(){
