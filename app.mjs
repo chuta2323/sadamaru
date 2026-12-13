@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.1.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.1.0";
-import {createPreview} from "./mermaid-preview.mjs?v=4.1.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.1.1";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.1.1";
+import {createPreview} from "./mermaid-preview.mjs?v=4.1.1";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -194,9 +194,12 @@ function nodeGraphic(r,interactive){
     g.append(svg("rect",{x,y,width:w,height:h,rx:["terminal","state"].includes(n.kind)?Math.min(18,h/2):0,...style}));
     if(graph.type==="class"){
       write(g,x+w/2,y+25,n.label,{"font-weight":"600"});
-      const extra=(n.label.split("\n").length-1)*16;
-      g.append(svg("line",{x1:x,y1:y+36+extra,x2:x+w,y2:y+36+extra,stroke:"#333"}));
-      n.members.forEach((m,i)=>write(g,x+10,y+54+extra+i*18,m,{"text-anchor":"start","font-size":12}));
+      const divider=y+36+(n.label.split("\n").length-1)*16;
+      g.append(svg("line",{x1:x,y1:divider,x2:x+w,y2:divider,stroke:"#333"}));
+      if(interactive){g.append(svg("rect",{x,y:divider,width:w,height:h-(divider-y),fill:"transparent","data-class-members":n.id}));}
+      const members=svg("g",interactive?{"data-class-members":n.id}:{});
+      n.members.forEach((m,i)=>write(members,x+10,divider+18+i*18,m,{"text-anchor":"start","font-size":12}));
+      g.append(members);
     }else if(graph.type==="sequence"&&n.kind==="actor"){
       g.append(svg("circle",{cx:x+w/2,cy:y+12,r:5,fill:"none",stroke:"#333"}),svg("path",{d:"M"+(x+w/2)+" "+(y+17)+"v12 m-10 -6 h20 m-10 6 l-8 9 m8 -9 l8 9",fill:"none",stroke:"#333"}));write(g,x+w/2,y+53,n.label);
     }else if(graph.type!=="flow"){
@@ -985,7 +988,7 @@ function branchSource(id){
  * @param [in] branch Add a sibling instead of a successor.
  */
 function continueDrawing(branch=false){
-  if(mode!=="diagram"||!graph||drag)return;
+  if(mode!=="diagram"||!graph||drag||inline?.members)return;
   if(graph.type==="sequence"&&branch){
     if(finishInline(true,true)){startDraft(null);}
     return;
@@ -1044,12 +1047,13 @@ function positionDrawingControls(){
   const map=selection?.kind==="node"||inline?rectangles():null;
   const rect=draft?.rect??(selection?.kind==="node"?map.get(selection.id):null);
   const sw=surface.clientWidth,sh=surface.clientHeight;
-  if(inline){input.rows=Math.min(6,Math.max(1,input.value.split("\n").length));}
+  if(inline){input.rows=Math.min(inline.members?12:6,Math.max(inline.members?3:1,input.value.split("\n").length));}
   if(inline?.kind==="draft"||inline?.kind==="node"){
     const r=draft?.rect??map.get(inline.id);
     if(r){
       const w=Math.min(sw,Math.max(120,r.w*view.scale-12));
-      const y=r.node.kind==="class"?r.y+20:r.y+r.h/2;
+      const headerHeight=36+(r.node.label.split("\n").length-1)*16;
+      const y=inline.members?r.y+(headerHeight+r.h)/2:r.node.kind==="class"?r.y+20:r.y+r.h/2;
       input.style.width=w+"px";
       input.style.left=Math.max(0,Math.min(sw-w,(r.x+r.w/2-view.x)*view.scale-w/2))+"px";
       input.style.top=Math.max(0,Math.min(sh-input.offsetHeight,(y-view.y)*view.scale-input.offsetHeight/2))+"px";
@@ -1072,7 +1076,7 @@ function positionDrawingControls(){
   const empty=!graph.nodes.length&&!draft;
   const x=rect?(rect.x+rect.w-view.x)*view.scale:sw/2;
   const y=rect?(rect.y+rect.h/2-view.y)*view.scale:sh/2;
-  well.hidden=!!drag||!!pinch||(!rect&&!empty)||rect?.node.kind==="end"||["edge","message"].includes(inline?.kind)||x<0||x>sw||y<0||y>sh;
+  well.hidden=!!drag||!!pinch||(!rect&&!empty)||rect?.node.kind==="end"||(["edge","message"].includes(inline?.kind)||inline?.members)||x<0||x>sw||y<0||y>sh;
   if(!well.hidden){
     const w=well.offsetWidth,h=well.offsetHeight;
     well.style.left=Math.max(0,Math.min(sw-w,rect?x+8:x-w/2))+"px";
@@ -1207,11 +1211,13 @@ $("apply").onclick=()=>{
 /** @brief Edit text directly on the drawing.
  * @param [in] kind Selection kind.
  * @param [in] id Selected ID.
+ * @param [in] members Edit the class member compartment rather than the name.
  */
-function startInline(kind,id){
+function startInline(kind,id,members=false){
   if(!graph||inline||mode!=="diagram")return;
   const item=(kind==="node"?graph.nodes:graph.edges).find(n=>n.id===id);
   if(!item||["start","end"].includes(item.kind))return;
+  members=members&&kind==="node"&&graph.type==="class";
   select(kind,id);
   if(kind==="node"){
     reveal(rectangles().get(id));
@@ -1227,9 +1233,14 @@ function startInline(kind,id){
   }
   if(!el){openProperties();return;}
   const b=(el.querySelector("text")??el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
-  input.hidden=false;input.placeholder="";input.value=item.label;input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
+  input.hidden=false;input.placeholder=members?"属性・操作":"";
+  input.value=members?item.members.join("\n"):item.label;
+  input.toggleAttribute("data-members",members);
+  input.maxLength=members?MAX_SOURCE:1000;
+  input.enterKeyHint=members?"enter":"next";
+  input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
   input.style.left=Math.max(0,Math.min(surface.clientWidth-input.offsetWidth,b.left-s.left+(b.width-input.offsetWidth)/2))+"px";
-  input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id};input.focus({preventScroll:true});input.select();positionDrawingControls();
+  input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id,members};input.focus({preventScroll:true});input.select();positionDrawingControls();
 }
 /** @brief Commit or cancel the native inline editor.
  * @param [in] commit Keep the change.
@@ -1240,7 +1251,7 @@ function startInline(kind,id){
 function finishInline(commit,retry=false){
   if(!inline)return true;
   const target=inline,input=$("inlineText"),value=input.value;
-  inline=null;input.hidden=true;input.placeholder="";$("messageTarget").hidden=true;
+  inline=null;input.hidden=true;input.placeholder="";input.removeAttribute("data-members");input.maxLength=1000;input.enterKeyHint="next";$("messageTarget").hidden=true;
   let success=true;
   if(commit){
     if(target.kind==="message"){
@@ -1254,7 +1265,10 @@ function finishInline(commit,retry=false){
     }else{
       success=edit(g=>{
         const item=(target.kind==="node"?g.nodes:g.edges).find(n=>n.id===target.id);
-        if(item&&!["start","end"].includes(item.kind)){item.label=value;}
+        if(item&&!["start","end"].includes(item.kind)){
+          if(target.members){item.members=value.split(/\r?\n/).filter(line=>line.trim());}
+          else{item.label=value;}
+        }
       });
     }
   }
@@ -1264,7 +1278,7 @@ function finishInline(commit,retry=false){
     }else if(target.kind==="draft"){
       inline=target;input.hidden=false;input.placeholder=NODE_TYPES[graph.type][target.nodeKind];input.value=value;render();input.focus({preventScroll:true});
     }else{
-      startInline(target.kind,target.id);input.value=value;
+      startInline(target.kind,target.id,target.members);input.value=value;positionDrawingControls();
     }
   }else{
     controls();render();
@@ -1282,6 +1296,7 @@ $("inlineText").addEventListener("keydown",event=>{
   if(event.key==="F2"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
     event.preventDefault();finishInline(true,true);return;
   }
+  if(inline?.members&&!event.altKey)return;
   if(event.key==="Tab"&&inline?.kind==="message"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();const target=$("messageTarget"),n=target.options.length;
     changeMessageTarget(target.options[(target.selectedIndex+(event.shiftKey?n-1:1))%n].value);return;
@@ -1300,6 +1315,7 @@ $("inlineText").addEventListener("keydown",event=>{
     }
     return;
   }
+  if(inline?.members)return;
   if(event.key==="Enter"){
     event.preventDefault();continueDrawing(event.shiftKey);
   }
@@ -1451,7 +1467,7 @@ canvas.addEventListener("pointerdown",e=>{
     if(node||label){
       const origin=node?rectangles().get(node):state.labels[id]??{x:0,y:0};
       if(!origin)return;
-      drag={...common,kind:node?"node":"label",id,origin:{x:origin.x,y:origin.y}};
+      drag={...common,kind:node?"node":"label",id,origin:{x:origin.x,y:origin.y},members:!!target.closest("[data-class-members]")};
     }else{render();controls();return;}
   }else{
     selection=null;drag={...common,kind:"pan",view:{...view},clientX:e.clientX,clientY:e.clientY};
@@ -1515,8 +1531,8 @@ canvas.addEventListener("pointerup",e=>{
   else if(d.moved){lastTap=null;render();remember(d.before);persist();controls();}
   else if(d.kind==="node"||d.kind==="label"){
     const now=performance.now();
-    if(lastTap?.id===d.id&&lastTap.kind===d.kind&&now-lastTap.time<420){lastTap=null;startInline(d.kind==="node"?"node":"edge",d.id);}
-    else{lastTap={id:d.id,kind:d.kind,time:now};}
+    if(lastTap?.id===d.id&&lastTap.kind===d.kind&&lastTap.members===d.members&&now-lastTap.time<420){lastTap=null;startInline(d.kind==="node"?"node":"edge",d.id,d.members);}
+    else{lastTap={id:d.id,kind:d.kind,members:d.members,time:now};}
   }
   positionDrawingControls();
 });
@@ -1529,7 +1545,7 @@ for(const type of ["pointercancel","lostpointercapture"]){canvas.addEventListene
 });}
 canvas.addEventListener("dblclick",e=>{
   const n=e.target.closest("[data-node]")?.dataset.node,k=e.target.closest("[data-edge]")?.dataset.edge;
-  if(n||k){startInline(n?"node":"edge",n??k);}
+  if(n||k){startInline(n?"node":"edge",n??k,!!e.target.closest("[data-class-members]"));}
 });
 $("open").onclick=()=>$("file").click();
 $("label").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("apply").click();}});
@@ -1572,7 +1588,7 @@ document.addEventListener("keydown",e=>{
   if(mode!=="diagram"&&["Delete","F2","Escape"].includes(e.key))return;
   if(mode!=="diagram"&&(e.ctrlKey||e.metaKey)&&(e.key.toLowerCase()==="d"||e.shiftKey&&e.key.toLowerCase()==="c"))return;
   if(e.key==="Delete"){e.preventDefault();remove();}
-  if(e.key==="F2"&&selection){e.preventDefault();startInline(selection.kind,selection.id);}
+  if(e.key==="F2"&&selection){e.preventDefault();startInline(selection.kind,selection.id,e.shiftKey);}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicate();}
   if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();$("pngCopy").click();}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
