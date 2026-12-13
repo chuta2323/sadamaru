@@ -663,7 +663,12 @@ try{
     assert.deepEqual(afterConnector.labels,beforeConnector.labels);
     await page.locator("#undo").click();assert.deepEqual(await readState(),beforeConnector);
     await page.locator("#redo").click();assert.deepEqual(await readState(),afterConnector);
-    await page.mouse.dblclick(clickPoint.x,clickPoint.y);
+    // Direct editing centers the viewport, so resolve the connector's current screen position again.
+    const updatedPoint=await connector.evaluate(el=>{
+      const p=el.getPointAtLength(el.getTotalLength()/2),q=p.matrixTransform(el.getScreenCTM());
+      return {x:q.x,y:q.y};
+    });
+    await page.mouse.dblclick(updatedPoint.x,updatedPoint.y);
     await input.waitFor({state:"visible"});assert.equal(await input.inputValue(),"new label");
     await input.fill("discard");await input.press("Escape");assert.deepEqual(await readState(),afterConnector);
   }
