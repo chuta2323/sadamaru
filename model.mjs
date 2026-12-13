@@ -39,13 +39,31 @@ function text(raw){
   if(/["\r\n;<>|{}\x00-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s;
 }
+/** @brief Convert only Mermaid line-break tags into editable line breaks.
+ * @param [in] raw Source label.
+ * @return Validated multiline label.
+ */
+function decodeLabel(raw){
+  const s=String(raw).replace(/<br\s*\/?>/gi,"\n").trim();
+  for(const line of s.split("\n")){text(line);}
+  return s;
+}
+/** @brief Encode an editable label without admitting arbitrary HTML.
+ * @param [in] raw Editable label.
+ * @return Mermaid-compatible label.
+ */
+function encodeLabel(raw){
+  const s=String(raw).replace(/\r\n?/g,"\n").trim();
+  for(const line of s.split("\n")){text(line);}
+  return s.replace(/\n/g,"<br/>");
+}
 /** @brief Read a quoted or bare label.
  * @param [in] raw Source label.
  * @return Label.
  */
 function label(raw){
   const s=raw.trim();
-  return text(s.startsWith('"')&&s.endsWith('"')?s.slice(1,-1):s);
+  return decodeLabel(s.startsWith('"')&&s.endsWith('"')?s.slice(1,-1):s);
 }
 /** @brief Parse a basic flowchart node.
  * @param [in] raw Node expression.
@@ -78,7 +96,7 @@ function edgeParts(type,line){
   const m=line.match(EDGE_PATTERNS[type]);
   if(!m)return null;
   if(type==="sequence"&&(m[4]===undefined||!m[4].trim()))throw Error("空メッセージはコード専用です。");
-  return {a:{id:m[1]==="[*]"?"__start":m[1]},b:{id:m[3]==="[*]"?"__end":m[3]},op:m[2],label:text(m[4]??"")};
+  return {a:{id:m[1]==="[*]"?"__start":m[1]},b:{id:m[3]==="[*]"?"__end":m[3]},op:m[2],label:decodeLabel(m[4]??"")};
 }
 /** @brief Parse only the lossless editable subset. Reject every unknown statement.
  * @param [in] source Mermaid text.
@@ -141,7 +159,7 @@ export function parse(source){
       }
       if(type==="sequence"){
         const m=line.match(SEQUENCE_PATTERN);
-        if(m){ensure({id:m[2],kind:m[1],label:text(m[3]??m[2])});continue;}
+        if(m){ensure({id:m[2],kind:m[1],label:decodeLabel(m[3]??m[2])});continue;}
       }
       const edge=edgeParts(type,line);
       if(edge){
@@ -170,7 +188,7 @@ export function serialize(graph){
   const id=x=>type==="state"&&["__start","__end"].includes(x)?"[*]":x;
   for(const n of graph.nodes){
     if(!VALID_ID.test(n.id)||!Object.hasOwn(NODE_TYPES[type],n.kind))throw Error("不正な図形");
-    const name=text(n.label),q='"'+name+'"';
+    const name=encodeLabel(n.label),q='"'+name+'"';
     if(type==="flow"){
       out.push("  "+n.id+{process:"["+q+"]",decision:"{"+q+"}",terminal:"(["+q+"])",io:"[/"+q+"/]"}[n.kind]);
     }else if(type==="class"){
@@ -188,7 +206,7 @@ export function serialize(graph){
   }
   for(const e of graph.edges){
     if(!Object.hasOwn(EDGE_TYPES[type],e.op))throw Error("不正な接続種類");
-    const name=text(e.label);
+    const name=encodeLabel(e.label);
     if(type==="flow"){
       out.push("  "+e.from+" "+e.op+(name?"|"+name+"|":"")+" "+e.to);
     }else if(type==="sequence"){

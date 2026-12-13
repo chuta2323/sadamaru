@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.0\.0/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.1\.0/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.0.0-r1")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.1.0")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.0.0-r1"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.1.0"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.0.0")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.1.0")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.0.0";
+    const path="./icons/icon-"+dimension+".png?v=4.1.0";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -116,6 +116,34 @@ try{
     assert.equal(await source.inputValue(),code);
     console.log("PASS offline bidirectional workspace "+expected);
   }
+  // Verify both the official renderer and graphical editor for multiline labels.
+  const multiline=[
+    'flowchart TD\n A["NodeFirst<br/>NodeSecond"] -->|EdgeFirst<br/>EdgeSecond| B["Target"]',
+    'classDiagram\n class A["NodeFirst<br/>NodeSecond"]\n class B\n A --> B : EdgeFirst<br/>EdgeSecond',
+    'stateDiagram-v2\n state "NodeFirst<br/>NodeSecond" as A\n A --> B : EdgeFirst<br/>EdgeSecond',
+    'sequenceDiagram\n participant A as NodeFirst<br/>NodeSecond\n participant B\n A->>B: EdgeFirst<br/>EdgeSecond'
+  ];
+  for(const code of multiline){
+    await source.fill(code);
+    await frame.locator("#diagram svg").getByText("NodeSecond",{exact:true}).first().waitFor({timeout:30000});
+    await frame.locator("#diagram svg").getByText("EdgeSecond",{exact:true}).first().waitFor({timeout:30000});
+    assert.equal(await frame.locator("#error").textContent(),"");
+    await page.locator("#diagramMode").click();
+    await page.locator('#canvas [data-node="A"]').getByText("NodeSecond",{exact:true}).waitFor();
+    await page.locator('#canvas [data-label="e0"]').getByText("EdgeSecond",{exact:true}).waitFor();
+    await page.locator("#mermaidMode").click();
+    assert.equal(await source.inputValue(),code);
+  }
+  await source.fill(multiline[0]);await page.locator("#diagramMode").click();
+  await page.locator('#canvas [data-node="A"] text').first().dblclick();
+  const multiInput=page.locator("#inlineText");
+  await multiInput.fill("UserFirst");await multiInput.press("End");await multiInput.press("Alt+Enter");await multiInput.pressSequentially("UserSecond");
+  assert.equal(await multiInput.inputValue(),"UserFirst\nUserSecond");
+  await multiInput.press("Control+Enter");
+  assert.match(await source.inputValue(),/UserFirst<br\/>UserSecond/);
+  await page.locator("#undo").click();assert.equal(await source.inputValue(),multiline[0]);
+  await page.locator("#redo").click();assert.match(await source.inputValue(),/UserFirst<br\/>UserSecond/);
+  await page.locator("#mermaidMode").click();
   const unsupported="sequenceDiagram\n participant A\n participant B\n loop repeat\n A->>B: OfflineLoop\n end";
   await source.fill(unsupported);
   await frame.locator("#diagram svg").getByText("OfflineLoop",{exact:true}).first().waitFor({timeout:30000});

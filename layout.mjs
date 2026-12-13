@@ -7,9 +7,7 @@ const MAX_LANES=6;
  * @return Conservative width in drawing units.
  */
 function labelWidth(value){
-  let width=0;
-  for(const c of value){width+=characterWidth(c);}
-  return width;
+  return Math.max(...value.split("\n").map(line=>Array.from(line).reduce((width,c)=>width+characterWidth(c),0)));
 }
 /** @brief Estimate the width of one Unicode code point.
  * @param [in] c Character.
@@ -17,7 +15,7 @@ function labelWidth(value){
  */
 function characterWidth(c){return c.codePointAt(0)<128?("MW@%".includes(c)?13:9):14;}
 /** @brief Wrap a flow label to fit the actual shape width without changing its text.
- * @param [in] label Single-line source label.
+ * @param [in] label Source label, including explicit line breaks.
  * @param [in] kind Flow shape.
  * @param [in] width Drawing width.
  * @return Visual lines.
@@ -27,6 +25,7 @@ export function flowLines(label,kind,width=160){
   const lines=[];
   let line="",widthUsed=0;
   for(const character of label){
+    if(character==="\n"){lines.push(line);line="";widthUsed=0;continue;}
     const next=characterWidth(character);
     if(line&&widthUsed+next>available){
       lines.push(line);line="";widthUsed=0;
@@ -53,12 +52,13 @@ export function snap(value){return Math.round(value/GRID_SIZE)*GRID_SIZE;}
  */
 export function size(node,type){
   if(node.kind==="start"||node.kind==="end")return {w:40,h:40};
-  if(type==="class")return {w:compactSize(Math.max(160,labelWidth(node.label)+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+node.members.length*18))};
+  const extraLines=node.label.split("\n").length-1;
+  if(type==="class")return {w:compactSize(Math.max(160,labelWidth(node.label)+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+extraLines*16+node.members.length*18))};
   if(type==="flow"){
     const count=flowLines(node.label,node.kind).length;
     return {w:160,h:node.kind==="decision"?compactSize(Math.max(80,count*48)):compactSize(Math.max(40,count*16+16))};
   }
-  return {w:compactSize(Math.max(120,labelWidth(node.label)+24)),h:type==="sequence"?60:40};
+  return {w:compactSize(Math.max(120,labelWidth(node.label)+24)),h:(type==="sequence"?60:40)+extraLines*16};
 }
 /** @brief Compute deterministic initial positions, respecting direction and sequence order.
  * @param [in] graph Graph model.
@@ -367,7 +367,7 @@ function lanes(rects,axis,a,b){
 export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[]){
   const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
   if(sequence){
-    const y=150+index*60;
+    const y=geometry.sequenceY??150+index*60;
     return ax===bx?[{x:ax,y},{x:ax+48,y},{x:ax+48,y:y+24},{x:ax,y:y+24}]:[{x:ax,y},{x:bx,y}];
   }
   const ap=ports(a),bp=ports(b);

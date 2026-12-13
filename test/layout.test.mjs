@@ -1,7 +1,7 @@
 /** @file layout.test.mjs @brief Regression tests for direct manipulation geometry. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {ports,nearestPort,route,snap,nextNodePosition,moveRouteHandle} from "../layout.mjs";
+import {size,flowLines,ports,nearestPort,route,snap,nextNodePosition,moveRouteHandle} from "../layout.mjs";
 const a={x:100,y:100,w:140,h:60,node:{kind:"process"}};
 const b={x:400,y:300,w:140,h:60,node:{kind:"decision"}};
 test("rectangle and diamond expose eight outline ports",()=>{
@@ -61,4 +61,14 @@ test("corner handles move the actual bend and keep other legs fixed",()=>{
   ]);
   const first=moveRouteHandle(path,1,false,40,20);
   assert.deepEqual(first,[{x:0,y:0},{x:0,y:20},{x:40,y:20},{x:40,y:100},{x:160,y:100},{x:160,y:160},{x:240,y:160}]);
+});
+
+test("explicit breaks preserve blank lines and increase natural dimensions",()=>{
+  assert.deepEqual(flowLines("A\n\nB","process"),["A","","B"]);
+  for(const [type,kind] of [["flow","process"],["class","class"],["state","state"],["sequence","participant"],["sequence","actor"]]){
+    const one=size({kind,label:"A",members:["run()"]},type);
+    const many=size({kind,label:"A\nB\nC\nD",members:["run()"]},type);
+    assert.ok(many.h>one.h,type);
+    assert.equal(many.w,one.w,type);
+  }
 });

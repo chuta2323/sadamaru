@@ -32,3 +32,19 @@ test("large supported diagrams round-trip without losing duplicate relations",()
   assert.equal(graph.edges.length,400);
   assert.deepEqual(parse(serialize(graph)),graph);
 });
+
+test("multiline labels round trip for every diagram family",()=>{
+  for(const type of Object.keys(TYPES)){
+    const graph=parse(example(type)),node=graph.nodes.find(n=>!["start","end"].includes(n.kind));
+    node.label="Alpha\nBeta\n\nGamma";graph.edges[0].label="One\nTwo";
+    const code=serialize(graph),next=parse(code);
+    assert.match(code,/Alpha<br\/>Beta<br\/><br\/>Gamma/);
+    assert.deepEqual(next.nodes,graph.nodes);assert.deepEqual(next.edges,graph.edges);
+  }
+});
+test("only explicit line break tags are accepted in source labels",()=>{
+  assert.equal(parse('flowchart TD\n A["A<br>B<BR />C"]').nodes[0].label,"A\nB\nC");
+  assert.throws(()=>parse('flowchart TD\n A["A<img src=x>"]'));
+  const graph=parse(example("flow"));graph.nodes[0].label="A<br/>B";
+  assert.throws(()=>serialize(graph));
+});

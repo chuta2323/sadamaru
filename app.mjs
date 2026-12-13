@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.0.0";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.0.0";
-import {createPreview} from "./mermaid-preview.mjs?v=4.0.0";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType} from "./model.mjs?v=4.1.0";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.1.0";
+import {createPreview} from "./mermaid-preview.mjs?v=4.1.0";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -128,9 +128,16 @@ function rectangles(){
  * @param [in] y Baseline.
  * @param [in] value Label.
  * @param [in] attrs Extra attributes.
+ * @return SVG text element.
  */
 function write(parent,x,y,value,attrs={}){
-  parent.append(svg("text",{x,y,fill:"#252525","font-size":13,"font-family":"system-ui,sans-serif","text-anchor":"middle",...attrs},value));
+  const element=svg("text",{x,y,fill:"#252525","font-size":13,"font-family":"system-ui,sans-serif","text-anchor":"middle",...attrs});
+  const lines=value.split("\n");
+  if(lines.length===1){element.textContent=value;}
+  else{
+    lines.forEach((line,i)=>element.append(svg("tspan",{x,y:y+i*16},line)));
+  }
+  parent.append(element);return element;
 }
 /** @brief Build connector markers for a drawing or a palette icon.
  * @param [in] parent SVG root.
@@ -187,12 +194,13 @@ function nodeGraphic(r,interactive){
     g.append(svg("rect",{x,y,width:w,height:h,rx:["terminal","state"].includes(n.kind)?Math.min(18,h/2):0,...style}));
     if(graph.type==="class"){
       write(g,x+w/2,y+25,n.label,{"font-weight":"600"});
-      g.append(svg("line",{x1:x,y1:y+36,x2:x+w,y2:y+36,stroke:"#333"}));
-      n.members.forEach((m,i)=>write(g,x+10,y+54+i*18,m,{"text-anchor":"start","font-size":12}));
+      const extra=(n.label.split("\n").length-1)*16;
+      g.append(svg("line",{x1:x,y1:y+36+extra,x2:x+w,y2:y+36+extra,stroke:"#333"}));
+      n.members.forEach((m,i)=>write(g,x+10,y+54+extra+i*18,m,{"text-anchor":"start","font-size":12}));
     }else if(graph.type==="sequence"&&n.kind==="actor"){
       g.append(svg("circle",{cx:x+w/2,cy:y+12,r:5,fill:"none",stroke:"#333"}),svg("path",{d:"M"+(x+w/2)+" "+(y+17)+"v12 m-10 -6 h20 m-10 6 l-8 9 m8 -9 l8 9",fill:"none",stroke:"#333"}));write(g,x+w/2,y+53,n.label);
     }else if(graph.type!=="flow"){
-      write(g,x+w/2,y+h/2+5,n.label);
+      write(g,x+w/2,y+h/2+5-(n.label.split("\n").length-1)*8,n.label);
     }
   }
   if(graph.type==="flow"){
@@ -213,6 +221,21 @@ function nodeGraphic(r,interactive){
   }
   return g;
 }
+/** @brief Allocate sequence message rows with room for explicit line breaks.
+ * @param [in] map Node rectangles.
+ * @return Message baselines, including the next draft row.
+ */
+function sequenceRows(map){
+  const rows=[];
+  let y=Math.max(150,...[...map.values()].map(r=>r.y+r.h+50));
+  for(const e of graph.edges){
+    y+=(e.label.split("\n").length-1)*16;
+    rows.push(y);
+    y+=60;
+  }
+  rows.push(y);
+  return rows;
+}
 /** @brief Compute shared connector geometry in stable model order.
  * @param [in] map Node rectangle map.
  * @return Map of edge IDs to polylines.
@@ -222,6 +245,7 @@ function diagramPaths(map){
   if(pathCache?.map===map&&pathCache.key===key)return pathCache.paths;
   const paths=new Map(),obstacles=[...map.values()],sequence=graph.type==="sequence";
   const counts=new Map(),incoming=new Map(),outgoing=new Map();
+  const rows=sequence?sequenceRows(map):null;
   if(graph.type==="flow"){
     for(const e of graph.edges){
       counts.set(e.from,(counts.get(e.from)??0)+1);
@@ -231,7 +255,7 @@ function diagramPaths(map){
     const a=map.get(e.from),b=map.get(e.to);
     if(!a||!b)continue;
     const geometry=state.routes[e.id]??{};
-    let points=route(a,b,sequence,i,geometry,obstacles,paths.values());
+    let points=route(a,b,sequence,i,sequence?{...geometry,sequenceY:rows[i]}:geometry,obstacles,paths.values());
     if(graph.type==="flow"&&points.length>2&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
       const split=(counts.get(e.from)??0)>=3;
       const candidates=[...new Set([...(incoming.get(e.to)??[]),...(split?outgoing.get(e.from)??[]:[])])].sort((a,b)=>a-b);
@@ -273,7 +297,8 @@ function draw(parent,interactive){
   }
   const content=svg("g"),map=rectangles(),sequence=graph.type==="sequence";
   if(sequence){
-    for(const r of map.values()){content.append(svg("line",{x1:r.x+r.w/2,x2:r.x+r.w/2,y1:r.y+r.h,y2:Math.max(220,190+graph.edges.length*60),stroke:"#777","stroke-dasharray":"6 4"}));}
+    const bottom=Math.max(220,sequenceRows(map).at(-1)+40);
+    for(const r of map.values()){content.append(svg("line",{x1:r.x+r.w/2,x2:r.x+r.w/2,y1:r.y+r.h,y2:bottom,stroke:"#777","stroke-dasharray":"6 4"}));}
   }
   const labels=[],handles=[],endpoints=[],paths=diagramPaths(map);
   graph.edges.forEach(e=>{
@@ -302,13 +327,9 @@ function draw(parent,interactive){
     }
     if(e.label){
       const p=midpoint(points),offset=Object.hasOwn(state.labels,e.id)?state.labels[e.id]:{x:0,y:0};
-      const text=svg("text",{x:p.x+offset.x,y:p.y-9+offset.y,fill:"#252525","font-size":13,"text-anchor":"middle","font-family":"system-ui,sans-serif",stroke:"white","stroke-width":4,"paint-order":"stroke"},e.label);
-      if(interactive){
-        const label=svg("g",{"data-edge":e.id,"data-label":e.id,class:"edge-label"});
-        label.append(text);labels.push(label);
-      }else{
-        labels.push(text);
-      }
+      const label=svg("g",interactive?{"data-edge":e.id,"data-label":e.id,class:"edge-label"}:{});
+      const text=write(label,p.x+offset.x,p.y-9+offset.y-(e.label.split("\n").length-1)*16,e.label,{stroke:"white","stroke-width":4,"paint-order":"stroke"});
+      labels.push(interactive?label:text);
     }
   });
   for(const r of map.values()){content.append(nodeGraphic(r,interactive));}
@@ -788,7 +809,7 @@ function startDraft(from=null,kind=null){
   const input=$("inlineText");
   input.value="";input.placeholder=NODE_TYPES[graph.type][nodeKind];input.hidden=false;
   controls();render();reveal(draft.rect);input.focus({preventScroll:true});
-  status("status","Enter: 次へ · Shift+Enter: 分岐 · Tab: 図形変更 · Ctrl+Enter: 確定 · Esc: 終了");
+  status("status","Enter: 次へ · Shift+Enter: 分岐 · Alt+Enter: 改行 · Tab: 図形変更 · Ctrl+Enter: 確定 · Esc: 終了");
 }
 /** @brief Cycle a pending node or a selected existing node, retaining its label.
  * @param [in] reverse Cycle backward.
@@ -913,7 +934,7 @@ function commitDraft(draft,label){
  */
 function messagePath(draft,map=rectangles()){
   const a=map.get(draft.from),b=map.get(draft.to);
-  return a&&b?route(a,b,true,graph.edges.length):null;
+  return a&&b?route(a,b,true,graph.edges.length,{sequenceY:sequenceRows(map).at(-1)}):null;
 }
 /** @brief Start an unsaved message between existing lifelines.
  * @param [in] from Sender ID.
@@ -931,7 +952,7 @@ function startMessage(from,to=null){
   }));
   target.value=recipient;target.hidden=false;input.value="";input.placeholder="メッセージ";input.hidden=false;
   render();revealMessage();input.focus({preventScroll:true});controls();
-  status("status","Enter: 次のメッセージ · Tab: 宛先変更 · 線種は接続線パレット · Ctrl+Enter: 確定");
+  status("status","Enter: 次のメッセージ · Alt+Enter: 改行 · Tab: 宛先変更 · 線種は接続線パレット · Ctrl+Enter: 確定");
 }
 /** @brief Center the viewport on the pending message. */
 function revealMessage(){
@@ -1023,6 +1044,7 @@ function positionDrawingControls(){
   const map=selection?.kind==="node"||inline?rectangles():null;
   const rect=draft?.rect??(selection?.kind==="node"?map.get(selection.id):null);
   const sw=surface.clientWidth,sh=surface.clientHeight;
+  if(inline){input.rows=Math.min(6,Math.max(1,input.value.split("\n").length));}
   if(inline?.kind==="draft"||inline?.kind==="node"){
     const r=draft?.rect??map.get(inline.id);
     if(r){
@@ -1250,6 +1272,7 @@ function finishInline(commit,retry=false){
   return success;
 }
 $("inlineText").addEventListener("blur",event=>{if(inline?.kind==="message"&&event.relatedTarget===$("messageTarget"))return;finishInline(true);});
+$("inlineText").addEventListener("input",()=>positionDrawingControls());
 $("inlineText").addEventListener("keydown",event=>{
   if(event.isComposing||event.keyCode===229||event.repeat)return;
   if(event.key==="Escape"){
@@ -1268,6 +1291,14 @@ $("inlineText").addEventListener("keydown",event=>{
   if(event.key==="Tab"&&["draft","node"].includes(inline?.kind)&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
     event.preventDefault();cycleDraft(event.shiftKey);return;
   }
+  if(event.key==="Enter"&&event.altKey&&!event.ctrlKey&&!event.metaKey){
+    event.preventDefault();
+    const input=event.currentTarget;
+    if(input.value.length-(input.selectionEnd-input.selectionStart)<input.maxLength){
+      input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");positionDrawingControls();
+    }
+    return;
+  }
   if(event.key==="Enter"){
     event.preventDefault();continueDrawing(event.shiftKey);
   }
@@ -1282,8 +1313,9 @@ function hitPort(p){
     if(Math.hypot(p.x-q.x,p.y-q.y)<=12/view.scale||(p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h))return {id,port};
   }
   if(graph.type==="sequence"){
-    for(const [id,r] of rectangles()){
-      if(Math.abs(p.x-r.x-r.w/2)<=12/view.scale&&p.y>=r.y&&p.y<=Math.max(220,190+graph.edges.length*60))return {id,port:"s"};
+    const map=rectangles(),bottom=Math.max(220,sequenceRows(map).at(-1)+40);
+    for(const [id,r] of map){
+      if(Math.abs(p.x-r.x-r.w/2)<=12/view.scale&&p.y>=r.y&&p.y<=bottom)return {id,port:"s"};
     }
   }
   return null;
@@ -1499,7 +1531,7 @@ canvas.addEventListener("dblclick",e=>{
   if(n||k){startInline(n?"node":"edge",n??k);}
 });
 $("open").onclick=()=>$("file").click();
-$("label").addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing){e.preventDefault();$("apply").click();}});
+$("label").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("apply").click();}});
 $("file").onchange=async e=>{
   const file=e.target.files[0];e.target.value="";if(!file)return;
   try{
