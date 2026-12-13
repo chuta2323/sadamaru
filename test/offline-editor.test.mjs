@@ -81,6 +81,11 @@ try{
   assert.equal(await page.locator("#shapePanel").isVisible(),false);
   assert.equal(await page.locator("#edgePanel").isVisible(),false);
   assert.equal(await page.locator("#contextPanel").isVisible(),false);
+  const actionBox=await page.locator("#drawingActions").boundingBox(),initialSurface=await page.locator("#surface").boundingBox();
+  assert.ok(actionBox.x>=initialSurface.x&&actionBox.y>=initialSurface.y&&actionBox.x+actionBox.width<=initialSurface.x+initialSurface.width&&actionBox.y+actionBox.height<=initialSurface.y+initialSurface.height);
+  assert.equal(await page.locator("#drawingTools #shapeMenu").count(),0);
+  assert.equal(await page.locator("#drawingTools #reset").count(),0);
+  assert.equal(await page.locator("#drawingTools #fit").count(),1);
   assert.equal(await page.locator("#exportPanel").isVisible(),false);
   await page.locator("#exportMenu").click();
   assert.equal(await page.locator("#exportPanel").isVisible(),true);
@@ -104,6 +109,7 @@ try{
   await frame.locator("#diagram svg").waitFor({timeout:30000});
   assert.equal(await page.locator("#workspace").isVisible(),false);
   assert.equal(await page.locator("#drawingTools").isVisible(),false);
+  assert.equal(await page.locator("#drawingActions").isVisible(),false);
   for(const [code,expected] of diagrams){
     await source.fill(code);
     await frame.locator("#diagram svg").getByText(expected,{exact:true}).first().waitFor({timeout:30000});
@@ -497,7 +503,10 @@ try{
   await input.fill("response");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/B->>A: response/);
   const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#contextPanel").boundingBox();
-  assert.ok(panelBox.y+panelBox.height<=surfaceBox.y);
+  assert.ok(panelBox.x>=surfaceBox.x&&panelBox.y>=surfaceBox.y);
+  assert.ok(panelBox.x+panelBox.width<=surfaceBox.x+surfaceBox.width&&panelBox.y+panelBox.height<=surfaceBox.y+surfaceBox.height);
+  const selectedLabelBounds=await page.locator('#canvas [data-label="e2"] text').boundingBox();
+  assert.ok(panelBox.x+panelBox.width<=selectedLabelBounds.x||panelBox.x>=selectedLabelBounds.x+selectedLabelBounds.width||panelBox.y+panelBox.height<=selectedLabelBounds.y||panelBox.y>=selectedLabelBounds.y+selectedLabelBounds.height);
   // Add further lifelines from a selected message and from an active message draft.
   await page.locator('#canvas [data-label="e2"] text').click();
   await page.keyboard.press("Shift+Enter");await input.press("Tab");
@@ -544,6 +553,10 @@ try{
   await page.locator("#diagramMode").click();
   await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
   assert.equal(await page.locator("#contextPanel").isVisible(),true);
+  const selectedSurface=await page.locator("#surface").boundingBox();
+  await page.keyboard.press("Escape");assert.equal(await page.locator("#contextPanel").isVisible(),false);
+  assert.deepEqual(await page.locator("#surface").boundingBox(),selectedSurface);
+  await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
   const fullWidth=(await page.locator("#surface").boundingBox()).width;
   await page.locator("#properties").click();
   assert.equal(await page.locator("#inspector").isVisible(),true);

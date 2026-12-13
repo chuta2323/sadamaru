@@ -1083,6 +1083,58 @@ function positionDrawingControls(){
     well.style.top=Math.max(0,Math.min(sh-h,y-h/2))+"px";
   }
   panel.hidden=!!drag||!!pinch||!!inline||!selection;
+  if(!panel.hidden){
+    positionContextPanel(panel,rect,sw,sh);
+  }
+}
+/** @brief Place selection actions near their target without changing the canvas size.
+ * @param [in] panel Context action panel.
+ * @param [in] rect Selected node rectangle, if any.
+ * @param [in] sw Surface width in CSS pixels.
+ * @param [in] sh Surface height in CSS pixels.
+ */
+function positionContextPanel(panel,rect,sw,sh){
+  const margin=8,w=panel.offsetWidth,h=panel.offsetHeight;
+  const surfaceBounds=surface.getBoundingClientRect(),actions=$("drawingActions").getBoundingClientRect();
+  let target;
+  if(rect){
+    target={left:(rect.x-view.x)*view.scale,top:(rect.y-view.y)*view.scale,width:rect.w*view.scale,height:rect.h*view.scale};
+  }else{
+    const label=canvas.querySelector('[data-label="'+CSS.escape(selection.id)+'"] text');
+    if(label){
+      const b=label.getBoundingClientRect();
+      target={left:b.left-surfaceBounds.left,top:b.top-surfaceBounds.top,width:b.width,height:b.height};
+    }else{
+      const points=diagramPaths(rectangles()).get(selection.id);
+      if(!points){panel.hidden=true;return;}
+      const p=midpoint(points);
+      target={left:(p.x-view.x)*view.scale,top:(p.y-view.y)*view.scale,width:0,height:0};
+    }
+  }
+  const right=target.left+target.width,bottom=target.top+target.height;
+  const x=target.left+(target.width-w)/2,y=target.top+(target.height-h)/2;
+  const candidates=[
+    [x,bottom+margin],[x,target.top-h-margin],
+    [right+margin+44,y],[target.left-w-margin,y],
+    [sw-w-margin,sh-h-margin],[sw-w-margin,margin],[margin,margin]
+  ];
+  const obstacles=[target,{left:actions.left-surfaceBounds.left,top:actions.top-surfaceBounds.top,width:actions.width,height:actions.height}];
+  const well=$("nodeWell");
+  if(!well.hidden){
+    const b=well.getBoundingClientRect();
+    obstacles.push({left:b.left-surfaceBounds.left,top:b.top-surfaceBounds.top,width:b.width,height:b.height});
+  }
+  let best=null,bestScore=Infinity;
+  for(const [cx,cy] of candidates){
+    const left=Math.max(margin,Math.min(sw-w-margin,cx)),top=Math.max(margin,Math.min(sh-h-margin,cy));
+    let score=0;
+    for(const b of obstacles){
+      score+=Math.max(0,Math.min(left+w,b.left+b.width)-Math.max(left,b.left))*Math.max(0,Math.min(top+h,b.top+b.height)-Math.max(top,b.top));
+    }
+    if(score<bestScore){best={left,top};bestScore=score;}
+    if(score===0)break;
+  }
+  panel.style.left=best.left+"px";panel.style.top=best.top+"px";
 }
 $("nodeWell").addEventListener("pointerdown",event=>event.preventDefault());
 $("nodeWell").onclick=()=>continueDrawing();
