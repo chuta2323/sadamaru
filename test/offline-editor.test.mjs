@@ -463,6 +463,7 @@ try{
   await page.locator('#canvas [data-label="e0"] text').click();
   const endpoint=page.locator('#canvas [data-reconnect="e0"][data-side="to"]');
   const endpointBox=await endpoint.boundingBox(),targetBox=await page.locator('#canvas [data-node="C"] [data-port-id="n"]').boundingBox();
+  assert.equal(await endpoint.evaluate(el=>{const b=el.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===el;}),true,"floating actions must not intercept connector endpoints");
   const beforeReconnect=await readState();
   await page.mouse.move(endpointBox.x+endpointBox.width/2,endpointBox.y+endpointBox.height/2);
   await page.mouse.down();await page.mouse.move(targetBox.x+targetBox.width/2,targetBox.y+targetBox.height/2,{steps:12});await page.mouse.up();

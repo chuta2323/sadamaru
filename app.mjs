@@ -1118,7 +1118,15 @@ function positionContextPanel(panel,rect,sw,sh){
     [right+margin+44,y],[target.left-w-margin,y],
     [sw-w-margin,sh-h-margin],[sw-w-margin,margin],[margin,margin]
   ];
+  // Keep every node and the selected connector's editing handles accessible.
   const obstacles=[target,{left:actions.left-surfaceBounds.left,top:actions.top-surfaceBounds.top,width:actions.width,height:actions.height}];
+  for(const r of rectangles().values()){
+    obstacles.push({left:(r.x-view.x)*view.scale-12,top:(r.y-view.y)*view.scale-12,width:r.w*view.scale+24,height:r.h*view.scale+24});
+  }
+  for(const handle of canvas.querySelectorAll(".endpoint-handle,.bend-handle,.resize-handle,.label-move-handle")){
+    const b=handle.getBoundingClientRect();
+    obstacles.push({left:b.left-surfaceBounds.left-4,top:b.top-surfaceBounds.top-4,width:b.width+8,height:b.height+8,weight:100});
+  }
   const well=$("nodeWell");
   if(!well.hidden){
     const b=well.getBoundingClientRect();
@@ -1129,7 +1137,7 @@ function positionContextPanel(panel,rect,sw,sh){
     const left=Math.max(margin,Math.min(sw-w-margin,cx)),top=Math.max(margin,Math.min(sh-h-margin,cy));
     let score=0;
     for(const b of obstacles){
-      score+=Math.max(0,Math.min(left+w,b.left+b.width)-Math.max(left,b.left))*Math.max(0,Math.min(top+h,b.top+b.height)-Math.max(top,b.top));
+      score+=(b.weight??1)*Math.max(0,Math.min(left+w,b.left+b.width)-Math.max(left,b.left))*Math.max(0,Math.min(top+h,b.top+b.height)-Math.max(top,b.top));
     }
     if(score<bestScore){best={left,top};bestScore=score;}
     if(score===0)break;
