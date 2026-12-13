@@ -45,7 +45,7 @@ function text(raw){
  */
 function decodeLabel(raw){
   const s=String(raw).replace(/<br\s*\/?>/gi,"\n").trim();
-  for(const line of s.split("\n")){text(line);}
+  if(/["\r;<>|{}\x00-\x09\x0b-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s;
 }
 /** @brief Encode an editable label without admitting arbitrary HTML.
@@ -54,7 +54,7 @@ function decodeLabel(raw){
  */
 function encodeLabel(raw){
   const s=String(raw).replace(/\r\n?/g,"\n").trim();
-  for(const line of s.split("\n")){text(line);}
+  if(/["\r;<>|{}\x00-\x09\x0b-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s.replace(/\n/g,"<br/>");
 }
 /** @brief Read a quoted or bare label.

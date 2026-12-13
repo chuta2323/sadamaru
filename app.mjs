@@ -1274,7 +1274,8 @@ function finishInline(commit,retry=false){
 $("inlineText").addEventListener("blur",event=>{if(inline?.kind==="message"&&event.relatedTarget===$("messageTarget"))return;finishInline(true);});
 $("inlineText").addEventListener("input",()=>positionDrawingControls());
 $("inlineText").addEventListener("keydown",event=>{
-  if(event.isComposing||event.keyCode===229||event.repeat)return;
+  if(event.isComposing||event.keyCode===229)return;
+  if(event.repeat){if(event.key==="Enter"){event.preventDefault();}return;}
   if(event.key==="Escape"){
     event.preventDefault();finishInline(false);return;
   }

@@ -143,6 +143,14 @@ try{
   assert.match(await source.inputValue(),/UserFirst<br\/>UserSecond/);
   await page.locator("#undo").click();assert.equal(await source.inputValue(),multiline[0]);
   await page.locator("#redo").click();assert.match(await source.inputValue(),/UserFirst<br\/>UserSecond/);
+  await page.locator('#canvas [data-label="e0"] text').dblclick();
+  await multiInput.fill("LineOne");await multiInput.press("End");await multiInput.press("Alt+Enter");await multiInput.pressSequentially("LineTwo");
+  await multiInput.press("Control+Enter");assert.match(await source.inputValue(),/LineOne<br\/>LineTwo/);
+  await page.locator('#canvas [data-node="A"] text').first().click();
+  await page.locator("#properties").click();
+  const propertiesLabel=page.locator("#label");
+  await propertiesLabel.fill("PropertyFirst");await propertiesLabel.press("End");await propertiesLabel.press("Enter");await propertiesLabel.pressSequentially("PropertySecond");
+  await page.locator("#apply").click();assert.match(await source.inputValue(),/PropertyFirst<br\/>PropertySecond/);
   await page.locator("#mermaidMode").click();
   const unsupported="sequenceDiagram\n participant A\n participant B\n loop repeat\n A->>B: OfflineLoop\n end";
   await source.fill(unsupported);
