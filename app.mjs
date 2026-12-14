@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.1";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.1";
-import {createPreview} from "./mermaid-preview.mjs?v=4.2.1";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.2";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.2";
+import {createPreview} from "./mermaid-preview.mjs?v=4.2.2";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -528,17 +528,7 @@ function controls(){
   canvas.toggleAttribute("hidden",!editable);
   if(!editable){$("nodeWell").hidden=true;}
   $("invalidDrawing").hidden=editable;
-  const item=selection&&graph?(selection.kind==="node"?graph.nodes:graph.edges).find(n=>n.id===selection.id):null;
-  $("properties").disabled=!item;
-  if((!editable||!item||mode!=="diagram")&&$("inspector").open){$("inspector").close();}
   if(!editable){closeMenus();}
-
-  if(item&&!$("inspector").open){
-    $("label").value=item.label;$("label").disabled=["start","end"].includes(item.kind);
-    $("membersBox").hidden=!(graph.type==="class"&&selection.kind==="node");
-    $("members").value=(item.members??[]).join("\n");
-    $("routeBox").hidden=selection.kind!=="edge"||graph.type==="sequence";$("edgeRoute").value=state.routes[item.id]?.mode??"orthogonal";
-  }
   positionDrawingControls();
 }
 /** @brief Refresh the editor without dropping unsupported Mermaid constructs.
@@ -696,7 +686,7 @@ function point(event,matrix=canvas.getScreenCTM().inverse()){
  * @return Bounded coordinate.
  */
 function clamp(value){return Math.max(-MAX_COORD,Math.min(MAX_COORD,value));}
-/** @brief Start inline editing of a label using the inspector.
+/** @brief Select a diagram element and refresh its affordances.
  * @param [in] kind Selection kind.
  * @param [in] id Selected element.
  */
@@ -1128,6 +1118,15 @@ function positionDrawingControls(){
   }
   panel.hidden=!!drag||!!pinch||!!inline||!selection;
   if(!panel.hidden){
+    const edge=selection.kind==="edge",toggle=$("routeToggle");
+    $("duplicate").hidden=edge||["start","end"].includes(rect?.node.kind);
+    toggle.hidden=!edge||graph.type==="sequence";
+    if(!toggle.hidden){
+      const straight=state.routes[selection.id]?.mode==="straight";
+      const action=straight?"接続経路を直交に切替":"接続経路を直線に切替";
+      toggle.title=action;toggle.setAttribute("aria-label",action);toggle.setAttribute("aria-pressed",String(straight));
+      $("routeIcon").setAttribute("d",straight?"M3 19 21 5":"M3 19h9V5h9");
+    }
     positionContextPanel(panel,rect,sw,sh);
   }
 }
@@ -1301,17 +1300,6 @@ canvas.addEventListener("dragover",e=>{if(graph&&e.dataTransfer.types.includes("
 canvas.addEventListener("drop",e=>{if(!graph)return;const kind=e.dataTransfer.getData("application/x-sadamaru-shape");if(Object.hasOwn(NODE_TYPES[graph.type],kind)){e.preventDefault();addNode(kind,point(e));}});
 $("remove").onclick=remove;
 $("reset").onclick=()=>{flush();if(!graph)return;const before=snapshot();state.positions=Object.create(null);state.labels=Object.create(null);state.routes=Object.create(null);view={x:0,y:0,scale:1};remember(before);render();controls();persist();};
-$("apply").onclick=()=>{
-  if(!selection)return;
-  const selected=selection,value=$("label").value,members=$("members").value;
-  const ok=edit(g=>{
-    const item=(selected.kind==="node"?g.nodes:g.edges).find(n=>n.id===selected.id);
-    if(!item)return;
-    if(!["start","end"].includes(item.kind)){item.label=value;}
-    if(g.type==="class"&&selected.kind==="node"){item.members=members.split(/\r?\n/).filter(Boolean);}
-  });
-  if(ok){$("inspector").close();}
-};
 /** @brief Edit text directly on the drawing.
  * @param [in] kind Selection kind.
  * @param [in] id Selected ID.
@@ -1324,27 +1312,22 @@ function startInline(kind,id,members=false){
   members=members&&kind==="node"&&graph.type==="class";
   select(kind,id);
   if(kind==="node"){
-    reveal(rectangles().get(id));
+    const rect=rectangles().get(id);
+    if(!rect)return;
+    reveal(rect);
   }else{
-    const p=midpoint(diagramPaths(rectangles()).get(id));
+    const points=diagramPaths(rectangles()).get(id);
+    if(!points?.length)return;
+    const p=midpoint(points);
     reveal({x:p.x,y:p.y,w:0,h:0});
   }
-  const el=[...canvas.querySelectorAll(kind==="node"?"[data-node]":"[data-label]")].find(el=>kind==="node"?el.dataset.node===id:el.dataset.label===id);
-  if(!el&&kind==="edge"){
-    const input=$("inlineText");
-    inline={kind,id};input.hidden=false;input.placeholder="メッセージ・ラベル";input.value=item.label;
-    positionDrawingControls();input.focus({preventScroll:true});return;
-  }
-  if(!el){openProperties();return;}
-  const b=(el.querySelector("text")??el).getBoundingClientRect(),s=surface.getBoundingClientRect(),input=$("inlineText");
-  input.hidden=false;input.placeholder=members?"属性・操作":"";
+  const input=$("inlineText");
+  input.hidden=false;input.placeholder=members?"属性・操作":kind==="edge"?"メッセージ・ラベル":"";
   input.value=members?item.members.join("\n"):item.label;
   input.toggleAttribute("data-members",members);
   input.maxLength=members?MAX_SOURCE:1000;
   input.enterKeyHint=members?"enter":"next";
-  input.style.width=Math.min(surface.clientWidth,Math.max(120,b.width+40))+"px";
-  input.style.left=Math.max(0,Math.min(surface.clientWidth-input.offsetWidth,b.left-s.left+(b.width-input.offsetWidth)/2))+"px";
-  input.style.top=Math.max(0,b.top-s.top-7)+"px";inline={kind,id,members};input.focus({preventScroll:true});input.select();positionDrawingControls();
+  inline={kind,id,members};positionDrawingControls();input.focus({preventScroll:true});input.select();
 }
 /** @brief Commit or cancel the native inline editor.
  * @param [in] commit Keep the change.
@@ -1446,9 +1429,11 @@ function hitPort(p){
  * @param [in] change Route fields.
  */
 function setRoute(id,change){state.routes[id]={mode:"orthogonal",...state.routes[id],...change};}
-$("edgeRoute").onchange=()=>{
-  if(selection?.kind!=="edge"||!graph)return;
-  const before=snapshot();setRoute(selection.id,{mode:$("edgeRoute").value,points:[]});remember(before);render();persist();
+$("routeToggle").onclick=()=>{
+  if(selection?.kind!=="edge"||!graph||graph.type==="sequence"||mode!=="diagram"||drag||inline)return;
+  const before=snapshot(),next=state.routes[selection.id]?.mode==="straight"?"orthogonal":"straight";
+  setRoute(selection.id,{mode:next,points:[]});
+  remember(before);render();controls();persist();canvas.focus({preventScroll:true});
 };
 /** @brief Switch editing surfaces without replacing or translating the document.
  * @param [in] next Target mode.
@@ -1674,7 +1659,6 @@ canvas.addEventListener("dblclick",e=>{
   if(n||k){startInline(n?"node":"edge",n??k,!!e.target.closest("[data-class-members]"));}
 });
 $("open").onclick=()=>$("file").click();
-$("label").addEventListener("keydown",e=>{if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("apply").click();}});
 $("file").onchange=async e=>{
   const file=e.target.files[0];e.target.value="";if(!file)return;
   try{
@@ -1852,14 +1836,6 @@ document.addEventListener("pointerdown",event=>{
 $("exportPanel").addEventListener("click",event=>{
   if(event.target.closest("button")){closeMenus();}
 });
-/** @brief Open the selected element's detailed settings without permanently occupying canvas space. */
-function openProperties(){
-  if(!selection||!graph||mode!=="diagram")return;
-  if(!finishInline(true,true))return;
-  closeMenus();controls();$("inspector").showModal();
-}
-$("properties").onclick=openProperties;
-$("closeInspector").onclick=()=>$("inspector").close();
 $("shortcutHelp").onclick=()=>{closeMenus();$("helpDialog").showModal();};
 $("closeHelp").onclick=()=>$("helpDialog").close();
 /** @brief Reserve the autosave slot until this editor leaves the page. */

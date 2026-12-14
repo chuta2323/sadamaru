@@ -7,9 +7,9 @@
 <meta name="theme-color" content="#10151e">
 <title>&gt; sadamaru. ― 構想が、定まる。</title>
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="icon" type="image/png" href="./icons/icon-192.png?v=4.2.1">
-<link rel="apple-touch-icon" href="./icons/icon-192.png?v=4.2.1">
-<link rel="stylesheet" href="./style.css?v=4.2.1">
+<link rel="icon" type="image/png" href="./icons/icon-192.png?v=4.2.2">
+<link rel="apple-touch-icon" href="./icons/icon-192.png?v=4.2.2">
+<link rel="stylesheet" href="./style.css?v=4.2.2">
 </head>
 <body>
 <header>
@@ -49,7 +49,7 @@
         <button id="reset" type="button" class="icon-button" aria-label="自動配置" title="自動配置" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h7v5H3zM14 4h7v5h-7zM3 15h7v5H3zM14 15h7v5h-7z"/></svg></button>
         </div>
       <div id="contextPanel" class="context-panel" role="group" aria-label="選択項目の操作" hidden>
-            <button type="button" id="duplicate" class="icon-button" title="複製 (Ctrl+D)" aria-label="複製 (Ctrl+D)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button><button type="button" id="remove" class="icon-button" title="削除 (Delete)" aria-label="削除 (Delete)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"/></svg></button><button id="properties" type="button" class="icon-button" aria-label="プロパティ" title="プロパティ" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="var(--surface)"/><circle cx="16" cy="12" r="2" fill="var(--surface)"/><circle cx="11" cy="17" r="2" fill="var(--surface)"/></svg></button>
+            <button type="button" id="duplicate" class="icon-button" title="複製 (Ctrl+D)" aria-label="複製 (Ctrl+D)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V3H3v13h2"/></svg></button><button type="button" id="remove" class="icon-button" title="削除 (Delete)" aria-label="削除 (Delete)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 6h18 M9 6V3h6v3 M6 6l1 15h10l1-15 M10 10v7 M14 10v7"/></svg></button><button id="routeToggle" type="button" class="icon-button" aria-label="接続経路を直線に切替" title="接続経路を直線に切替" aria-pressed="false" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path id="routeIcon" d="M3 19h9V5h9"/></svg></button>
           </div>
         <div id="shapePanel" class="menu palette-panel" role="group" aria-label="図形セット" hidden><div id="palette" class="palette"></div></div>
         <div id="edgePanel" class="menu palette-panel" role="group" aria-label="接続線の種類" hidden><div id="edgePalette" class="palette"></div></div>
@@ -66,11 +66,10 @@
     </section>
     <section id="mermaidWorkspace" role="tabpanel" aria-labelledby="mermaidMode" hidden><section id="codePanel" class="code"><label for="source">Mermaid</label><textarea id="source" spellcheck="false" autocapitalize="off" autocorrect="off" aria-label="Mermaidコード"></textarea><div id="codeStatus" role="status"></div></section><section class="previewPanel" aria-label="Mermaid公式プレビュー"><div class="previewHeader"><span>Mermaid Preview</span><span id="previewStatus" role="status"></span></div><iframe id="official" title="Mermaid公式プレビュー" sandbox="allow-scripts"></iframe></section></section>
   </section>
-  <footer><span id="saveWarning" class="error" role="alert" hidden>別タブとの競合を防ぐため自動保存を停止しています。編集内容をJSON保存し、他のタブを閉じて再読み込みしてください。</span><span id="status" role="status">図形を選択して＋・Enterで連続作図</span><span>Ver.4.2.1 · <a href="https://github.com/chuta2323/sadamaru/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></span></footer>
+  <footer><span id="saveWarning" class="error" role="alert" hidden>別タブとの競合を防ぐため自動保存を停止しています。編集内容をJSON保存し、他のタブを閉じて再読み込みしてください。</span><span id="status" role="status">図形を選択して＋・Enterで連続作図</span><span>Ver.4.2.2 · <a href="https://github.com/chuta2323/sadamaru/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></span></footer>
 </main>
 <dialog id="tableNoteDialog" aria-labelledby="tableNoteHeading"><div class="dialog-head"><h2 id="tableNoteHeading"></h2></div><label for="tableNoteText">補足（空欄で削除）</label><textarea id="tableNoteText" rows="7" maxlength="4000"></textarea><p id="tableNoteError" role="alert"></p><div class="table-note-actions"><button id="tableNoteCancel" type="button">キャンセル</button><button id="tableNoteSave" type="button">反映</button></div></dialog>
-<dialog id="inspector" aria-label="図形・接続のプロパティ"><div class="dialog-head"><h2>プロパティ</h2><button id="closeInspector" type="button" class="icon-button" aria-label="閉じる" title="閉じる" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div><label>テキスト<textarea id="label" rows="3" maxlength="1000"></textarea></label><label id="membersBox" hidden>属性・操作<textarea id="members" rows="3"></textarea></label><label id="routeBox" hidden>経路<select id="edgeRoute"><option value="orthogonal">直交</option><option value="straight">直線</option></select></label><button id="apply">反映</button></dialog>
 <dialog id="helpDialog" aria-labelledby="helpHeading"><div class="dialog-head"><h2 id="helpHeading">キーボードショートカット</h2><button id="closeHelp" type="button" class="icon-button" aria-label="閉じる" title="閉じる" ><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
 <dl><dt>接続先を追加</dt><dd>Enter</dd><dt>分岐／シーケンス図の参加者追加</dt><dd>Shift + Enter</dd><dt>選択・編集中の図形／接続線の種類を変更</dt><dd>Tab / Shift + Tab</dd><dt>編集中の文字を改行</dt><dd>Alt・Option + Enter</dd><dt>図形・接続線の直接編集</dt><dd>F2 / ダブルクリック</dd><dt>クラスの属性・操作を編集</dt><dd>Shift + F2 / 下段をダブルクリック</dd><dt>入力確定</dt><dd>Ctrl・Cmd + Enter</dd><dt>入力を破棄・選択解除</dt><dd>Esc</dd><dt>複製</dt><dd>Ctrl・Cmd + D</dd><dt>削除</dt><dd>Delete</dd><dt>元に戻す / やり直す</dt><dd>Ctrl・Cmd + Z / Shift + Z</dd><dt>JSON保存</dt><dd>Ctrl・Cmd + S</dd><dt>PNGコピー</dt><dd>Ctrl・Cmd + Shift + C</dd></dl></dialog>
-<script type="module" src="./app.mjs?v=4.2.1"></script>
+<script type="module" src="./app.mjs?v=4.2.2"></script>
 </body></html>

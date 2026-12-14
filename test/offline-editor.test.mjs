@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.1/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.2/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.2.1")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.2.2")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.2.1"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.2.2"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.1")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.2")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.2.1";
+    const path="./icons/icon-"+dimension+".png?v=4.2.2";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -152,11 +152,6 @@ try{
   await page.locator('#canvas [data-label="e0"] text').dblclick();
   await multiInput.fill("LineOne");await multiInput.press("End");await multiInput.press("Alt+Enter");await multiInput.pressSequentially("LineTwo");
   await multiInput.press("Control+Enter");assert.match(await source.inputValue(),/LineOne<br\/>LineTwo/);
-  await page.locator('#canvas [data-node="A"] text').first().click();
-  await page.locator("#properties").click();
-  const propertiesLabel=page.locator("#label");
-  await propertiesLabel.fill("PropertyFirst");await propertiesLabel.press("End");await propertiesLabel.press("Enter");await propertiesLabel.pressSequentially("PropertySecond");
-  await page.locator("#apply").click();assert.match(await source.inputValue(),/PropertyFirst<br\/>PropertySecond/);
   await page.locator("#mermaidMode").click();
   const unsupported="sequenceDiagram\n participant A\n participant B\n loop repeat\n A->>B: OfflineLoop\n end";
   await source.fill(unsupported);
@@ -456,6 +451,26 @@ try{
   await page.locator("#undo").click();assert.deepEqual(await readState(),shiftedState);
   await page.locator("#redo").click();assert.deepEqual(await readState(),cornerState);
   await page.reload();assert.deepEqual(await readLine(),movedCorner);
+  const bendSelection=await line.evaluate(el=>{
+    const p=el.getPointAtLength(el.getTotalLength()/2),q=p.matrixTransform(el.getScreenCTM());return {x:q.x,y:q.y};
+  });
+  await page.mouse.click(bendSelection.x,bendSelection.y);
+  const routeToggle=page.locator("#routeToggle");
+  assert.equal(await routeToggle.isVisible(),true);
+  assert.equal(await page.locator("#duplicate").isVisible(),false);
+  assert.equal(await routeToggle.getAttribute("aria-pressed"),"false");
+  await routeToggle.click();
+  const straightState=await readState();
+  assert.equal(straightState.routes.e0.mode,"straight");assert.deepEqual(straightState.routes.e0.points,[]);
+  assert.equal(straightState.source,cornerState.source);assert.deepEqual(straightState.labels,cornerState.labels);
+  assert.equal(await routeToggle.getAttribute("aria-pressed"),"true");
+  assert.equal(await readLine().then(points=>points.length),2);
+  await routeToggle.click();assert.equal((await readState()).routes.e0.mode,"orthogonal");
+  assert.equal(await routeToggle.getAttribute("aria-pressed"),"false");
+  await page.locator("#undo").click();assert.deepEqual(await readState(),straightState);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),cornerState);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),straightState);
+  await page.reload();assert.equal((await readState()).routes.e0.mode,"straight");
   // Retarget an existing relation without losing its type, label or undo history.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n A["元"]\n B["旧先"]\n C["新先"]\n A -.->|条件| B');
@@ -504,6 +519,9 @@ try{
   await input.fill("response");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/B->>A: response/);
   const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#contextPanel").boundingBox();
+  assert.equal(await page.locator("#routeToggle").isVisible(),false);
+  assert.equal(await page.locator("#duplicate").isVisible(),false);
+  assert.equal(await page.locator("#remove").isVisible(),true);
   assert.ok(panelBox.x>=surfaceBox.x&&panelBox.y>=surfaceBox.y);
   assert.ok(panelBox.x+panelBox.width<=surfaceBox.x+surfaceBox.width&&panelBox.y+panelBox.height<=surfaceBox.y+surfaceBox.height);
   const selectedLabelBounds=await page.locator('#canvas [data-label="e2"] text').boundingBox();
@@ -548,7 +566,7 @@ try{
     }
   }
   await page.setViewportSize({width:1280,height:800});
-  // Context controls must allow the original detailed class editing.
+  // Context controls expose only applicable actions; detailed text is edited directly.
   await page.locator("#mermaidMode").click();
   await source.fill(diagrams[1][0]);
   await page.locator("#diagramMode").click();
@@ -559,18 +577,20 @@ try{
   assert.deepEqual(await page.locator("#surface").boundingBox(),selectedSurface);
   await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
   const fullWidth=(await page.locator("#surface").boundingBox()).width;
-  await page.locator("#properties").click();
-  assert.equal(await page.locator("#inspector").isVisible(),true);
-  await page.locator("#label").fill("RenamedClass");
-  await page.locator("#members").fill("+run()\n+stop()");
-  await page.locator("#apply").click();
-  assert.equal(await page.locator("#inspector").isVisible(),false);
+  assert.equal(await page.locator("#properties,#inspector").count(),0);
+  assert.equal(await page.locator("#duplicate").isVisible(),true);
+  assert.equal(await page.locator("#routeToggle").isVisible(),false);
+  await page.keyboard.press("F2");await input.fill("RenamedClass");await input.press("Control+Enter");
+  await page.locator("#canvas").getByText("RenamedClass",{exact:true}).click();
+  await page.keyboard.press("Shift+F2");await input.fill("+run()\n+stop()");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/RenamedClass/);
   assert.match(await source.inputValue(),/\+stop\(\)/);
   assert.equal((await page.locator("#surface").boundingBox()).width,fullWidth);
   const beforeFit=await readState();
   await page.locator("#fit").click();
   assert.deepEqual(await readState(),beforeFit);
+  await page.locator("#undo").click();
+  assert.doesNotMatch(await source.inputValue(),/\+stop\(\)/);
   await page.locator("#undo").click();
   assert.doesNotMatch(await source.inputValue(),/RenamedClass/);
   // Direct class member editing: populated and empty compartments, cancellation and history.
@@ -719,7 +739,7 @@ try{
   assert.equal(await touchPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await touchContext.close();
   assert.deepEqual(errors,[]);
-  console.log("PASS canvas-first layout, context properties, mobile menus, viewport fit, touch pinch and exports");
+  console.log("PASS canvas-first layout, context actions, mobile menus, viewport fit, touch pinch and exports");
   console.log("PASS direct draft input, chaining, branch placement, IME, undo/redo and Mermaid sync");
   console.log("PASS source preservation, lazy preview, recovery, GUI edit, mode switch and history");
 }finally{
