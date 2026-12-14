@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.2/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.3/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.2.2")).keys()).map(request=>request.url)
+    entries:(await (await caches.open("sadamaru-shell-4.2.3")).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.2.2"));
+  assert.ok(cache.keys.includes("sadamaru-shell-4.2.3"));
   assert.equal(cache.entries.length,11);
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.2")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.3")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.2.2";
+    const path="./icons/icon-"+dimension+".png?v=4.2.3";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -80,7 +80,8 @@ try{
   assert.ok(diagramWidth>1150,"drawing canvas should occupy most of the window");
   assert.equal(await page.locator("#shapePanel").isVisible(),false);
   assert.equal(await page.locator("#edgePanel").isVisible(),false);
-  assert.equal(await page.locator("#contextPanel").isVisible(),false);
+  assert.equal(await page.locator("#contextPanel").count(),0);
+  for(const id of ["duplicate","remove","routeToggle"]){assert.equal(await page.locator("#"+id).isVisible(),false);}
   const actionBox=await page.locator("#drawingActions").boundingBox(),initialSurface=await page.locator("#surface").boundingBox();
   assert.ok(actionBox.x>=initialSurface.x&&actionBox.y>=initialSurface.y&&actionBox.x+actionBox.width<=initialSurface.x+initialSurface.width&&actionBox.y+actionBox.height<=initialSurface.y+initialSurface.height);
   assert.equal(await page.locator("#drawingTools #shapeMenu").count(),0);
@@ -456,7 +457,7 @@ try{
   });
   await page.mouse.click(bendSelection.x,bendSelection.y);
   const routeToggle=page.locator("#routeToggle");
-  assert.equal(await routeToggle.isVisible(),true);
+  assert.equal(await page.locator("#drawingActions #routeToggle").isVisible(),true);
   assert.equal(await page.locator("#duplicate").isVisible(),false);
   assert.equal(await routeToggle.getAttribute("aria-pressed"),"false");
   await routeToggle.click();
@@ -464,6 +465,16 @@ try{
   assert.equal(straightState.routes.e0.mode,"straight");assert.deepEqual(straightState.routes.e0.points,[]);
   assert.equal(straightState.source,cornerState.source);assert.deepEqual(straightState.labels,cornerState.labels);
   assert.equal(await routeToggle.getAttribute("aria-pressed"),"true");
+  await page.setViewportSize({width:390,height:844});
+  const mobilePanel=await page.locator("#drawingActions").boundingBox(),mobileSurface=await page.locator("#surface").boundingBox();
+  assert.ok(mobilePanel.x>=mobileSurface.x&&mobilePanel.x+mobilePanel.width<=mobileSurface.x+mobileSurface.width);
+  for(const id of ["shapeMenu","edgeMenu","reset","remove","routeToggle"]){
+    const b=await page.locator("#"+id).boundingBox();assert.ok(b&&b.x>=mobilePanel.x&&b.x+b.width<=mobilePanel.x+mobilePanel.width);
+  }
+  await page.locator("#shapeMenu").click();
+  const mobilePalette=await page.locator("#shapePanel").boundingBox();assert.ok(mobilePalette&&mobilePalette.y+mobilePalette.height<=mobilePanel.y);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({width:1280,height:800});
   assert.equal(await readLine().then(points=>points.length),2);
   await routeToggle.click();assert.equal((await readState()).routes.e0.mode,"orthogonal");
   assert.equal(await routeToggle.getAttribute("aria-pressed"),"false");
@@ -518,14 +529,15 @@ try{
   assert.equal(await page.locator("#messageTarget").inputValue(),"A");
   await input.fill("response");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/B->>A: response/);
-  const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#contextPanel").boundingBox();
+  const surfaceBox=await page.locator("#surface").boundingBox(),panelBox=await page.locator("#drawingActions").boundingBox();
   assert.equal(await page.locator("#routeToggle").isVisible(),false);
   assert.equal(await page.locator("#duplicate").isVisible(),false);
   assert.equal(await page.locator("#remove").isVisible(),true);
   assert.ok(panelBox.x>=surfaceBox.x&&panelBox.y>=surfaceBox.y);
   assert.ok(panelBox.x+panelBox.width<=surfaceBox.x+surfaceBox.width&&panelBox.y+panelBox.height<=surfaceBox.y+surfaceBox.height);
-  const selectedLabelBounds=await page.locator('#canvas [data-label="e2"] text').boundingBox();
-  assert.ok(panelBox.x+panelBox.width<=selectedLabelBounds.x||panelBox.x>=selectedLabelBounds.x+selectedLabelBounds.width||panelBox.y+panelBox.height<=selectedLabelBounds.y||panelBox.y>=selectedLabelBounds.y+selectedLabelBounds.height);
+  assert.ok(Math.abs(panelBox.x-surfaceBox.x-8)<1);
+  assert.ok(Math.abs(surfaceBox.y+surfaceBox.height-panelBox.y-panelBox.height-8)<1);
+  assert.equal(await page.locator("#drawingActions #remove").count(),1);
   // Add further lifelines from a selected message and from an active message draft.
   await page.locator('#canvas [data-label="e2"] text').click();
   await page.keyboard.press("Shift+Enter");await input.press("Tab");
@@ -571,16 +583,28 @@ try{
   await source.fill(diagrams[1][0]);
   await page.locator("#diagramMode").click();
   await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
-  assert.equal(await page.locator("#contextPanel").isVisible(),true);
-  const selectedSurface=await page.locator("#surface").boundingBox();
-  await page.keyboard.press("Escape");assert.equal(await page.locator("#contextPanel").isVisible(),false);
+  const selectedPanel=await page.locator("#drawingActions").boundingBox(),selectedSurface=await page.locator("#surface").boundingBox();
+  assert.equal(await page.locator("#drawingActions #duplicate").isVisible(),true);
+  assert.equal(await page.locator("#drawingActions #remove").isVisible(),true);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.locator("#drawingActions").isVisible(),true);
+  assert.equal(await page.locator("#duplicate").isVisible(),false);
+  assert.equal(await page.locator("#remove").isVisible(),false);
+  const unselectedPanel=await page.locator("#drawingActions").boundingBox();
+  assert.equal(unselectedPanel.x,selectedPanel.x);
+  assert.equal(unselectedPanel.y+unselectedPanel.height,selectedPanel.y+selectedPanel.height);
+  assert.ok(unselectedPanel.width<selectedPanel.width);
   assert.deepEqual(await page.locator("#surface").boundingBox(),selectedSurface);
   await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
   const fullWidth=(await page.locator("#surface").boundingBox()).width;
   assert.equal(await page.locator("#properties,#inspector").count(),0);
   assert.equal(await page.locator("#duplicate").isVisible(),true);
   assert.equal(await page.locator("#routeToggle").isVisible(),false);
-  await page.keyboard.press("F2");await input.fill("RenamedClass");await input.press("Control+Enter");
+  await page.keyboard.press("F2");
+  assert.equal(await page.locator("#duplicate").isVisible(),false);
+  assert.equal(await page.locator("#remove").isVisible(),false);
+  assert.equal(await page.locator("#shapeMenu").isVisible(),true);
+  await input.fill("RenamedClass");await input.press("Control+Enter");
   await page.locator("#canvas").getByText("RenamedClass",{exact:true}).click();
   await page.keyboard.press("Shift+F2");await input.fill("+run()\n+stop()");await input.press("Control+Enter");
   assert.match(await source.inputValue(),/RenamedClass/);

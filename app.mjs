@@ -1,7 +1,7 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.2";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.2";
-import {createPreview} from "./mermaid-preview.mjs?v=4.2.2";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "./model.mjs?v=4.2.3";
+import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "./layout.mjs?v=4.2.3";
+import {createPreview} from "./mermaid-preview.mjs?v=4.2.3";
 const NS="http://www.w3.org/2000/svg";
 // Keep the persisted key across the rename; GitHub Pages paths share an origin.
 const STORAGE_KEY="modelium.next.v1";
@@ -1073,10 +1073,12 @@ function continueDrawing(branch=false){
   if(graph.type==="sequence"&&graph.nodes.length>=2&&from){startMessage(from);return;}
   startDraft(graph.type==="sequence"?null:from,kind);
 }
-/** @brief Position inline editing, Node Well and contextual actions without resizing the canvas. */
+/** @brief Position inline editing and Node Well, and update the unified toolbar actions. */
 function positionDrawingControls(){
-  const input=$("inlineText"),well=$("nodeWell"),panel=$("contextPanel");
-  if(mode!=="diagram"||!graph){well.hidden=true;panel.hidden=true;return;}
+  const input=$("inlineText"),well=$("nodeWell"),duplicate=$("duplicate"),removeButton=$("remove"),toggle=$("routeToggle");
+  if(mode!=="diagram"||!graph){
+    well.hidden=true;duplicate.hidden=true;removeButton.hidden=true;toggle.hidden=true;return;
+  }
   const draft=inline?.kind==="draft"?inline:null;
   const map=selection?.kind==="node"||inline?rectangles():null;
   const rect=draft?.rect??(selection?.kind==="node"?map.get(selection.id):null);
@@ -1116,76 +1118,16 @@ function positionDrawingControls(){
     well.style.left=Math.max(0,Math.min(sw-w,rect?x+8:x-w/2))+"px";
     well.style.top=Math.max(0,Math.min(sh-h,y-h/2))+"px";
   }
-  panel.hidden=!!drag||!!pinch||!!inline||!selection;
-  if(!panel.hidden){
-    const edge=selection.kind==="edge",toggle=$("routeToggle");
-    $("duplicate").hidden=edge||["start","end"].includes(rect?.node.kind);
-    toggle.hidden=!edge||graph.type==="sequence";
-    if(!toggle.hidden){
-      const straight=state.routes[selection.id]?.mode==="straight";
-      const action=straight?"接続経路を直交に切替":"接続経路を直線に切替";
-      toggle.title=action;toggle.setAttribute("aria-label",action);toggle.setAttribute("aria-pressed",String(straight));
-      $("routeIcon").setAttribute("d",straight?"M3 19 21 5":"M3 19h9V5h9");
-    }
-    positionContextPanel(panel,rect,sw,sh);
+  const selected=!!selection&&!drag&&!pinch&&!inline,edge=selection?.kind==="edge";
+  duplicate.hidden=!selected||edge||["start","end"].includes(rect?.node.kind);
+  removeButton.hidden=!selected;
+  toggle.hidden=!selected||!edge||graph.type==="sequence";
+  if(!toggle.hidden){
+    const straight=state.routes[selection.id]?.mode==="straight";
+    const action=straight?"接続経路を直交に切替":"接続経路を直線に切替";
+    toggle.title=action;toggle.setAttribute("aria-label",action);toggle.setAttribute("aria-pressed",String(straight));
+    $("routeIcon").setAttribute("d",straight?"M3 19 21 5":"M3 19h9V5h9");
   }
-}
-/** @brief Place selection actions near their target without changing the canvas size.
- * @param [in] panel Context action panel.
- * @param [in] rect Selected node rectangle, if any.
- * @param [in] sw Surface width in CSS pixels.
- * @param [in] sh Surface height in CSS pixels.
- */
-function positionContextPanel(panel,rect,sw,sh){
-  const margin=8,w=panel.offsetWidth,h=panel.offsetHeight;
-  const surfaceBounds=surface.getBoundingClientRect(),actions=$("drawingActions").getBoundingClientRect();
-  let target;
-  if(rect){
-    target={left:(rect.x-view.x)*view.scale,top:(rect.y-view.y)*view.scale,width:rect.w*view.scale,height:rect.h*view.scale};
-  }else{
-    const label=canvas.querySelector('[data-label="'+CSS.escape(selection.id)+'"] text');
-    if(label){
-      const b=label.getBoundingClientRect();
-      target={left:b.left-surfaceBounds.left,top:b.top-surfaceBounds.top,width:b.width,height:b.height};
-    }else{
-      const points=diagramPaths(rectangles()).get(selection.id);
-      if(!points){panel.hidden=true;return;}
-      const p=midpoint(points);
-      target={left:(p.x-view.x)*view.scale,top:(p.y-view.y)*view.scale,width:0,height:0};
-    }
-  }
-  const right=target.left+target.width,bottom=target.top+target.height;
-  const x=target.left+(target.width-w)/2,y=target.top+(target.height-h)/2;
-  const candidates=[
-    [x,bottom+margin],[x,target.top-h-margin],
-    [right+margin+44,y],[target.left-w-margin,y],
-    [sw-w-margin,sh-h-margin],[sw-w-margin,margin],[margin,margin]
-  ];
-  // Keep every node and the selected connector's editing handles accessible.
-  const obstacles=[target,{left:actions.left-surfaceBounds.left,top:actions.top-surfaceBounds.top,width:actions.width,height:actions.height}];
-  for(const r of rectangles().values()){
-    obstacles.push({left:(r.x-view.x)*view.scale-12,top:(r.y-view.y)*view.scale-12,width:r.w*view.scale+24,height:r.h*view.scale+24});
-  }
-  for(const handle of canvas.querySelectorAll(".endpoint-handle,.bend-handle,.resize-handle,.label-move-handle")){
-    const b=handle.getBoundingClientRect();
-    obstacles.push({left:b.left-surfaceBounds.left-4,top:b.top-surfaceBounds.top-4,width:b.width+8,height:b.height+8,weight:100});
-  }
-  const well=$("nodeWell");
-  if(!well.hidden){
-    const b=well.getBoundingClientRect();
-    obstacles.push({left:b.left-surfaceBounds.left,top:b.top-surfaceBounds.top,width:b.width,height:b.height});
-  }
-  let best=null,bestScore=Infinity;
-  for(const [cx,cy] of candidates){
-    const left=Math.max(margin,Math.min(sw-w-margin,cx)),top=Math.max(margin,Math.min(sh-h-margin,cy));
-    let score=0;
-    for(const b of obstacles){
-      score+=(b.weight??1)*Math.max(0,Math.min(left+w,b.left+b.width)-Math.max(left,b.left))*Math.max(0,Math.min(top+h,b.top+b.height)-Math.max(top,b.top));
-    }
-    if(score<bestScore){best={left,top};bestScore=score;}
-    if(score===0)break;
-  }
-  panel.style.left=best.left+"px";panel.style.top=best.top+"px";
 }
 $("nodeWell").addEventListener("pointerdown",event=>event.preventDefault());
 $("nodeWell").onclick=()=>continueDrawing();

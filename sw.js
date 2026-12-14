@@ -1,7 +1,7 @@
 /** @file sw.js @brief Versioned offline application shell for sadamaru. */
 const CACHE_PREFIX="sadamaru-shell-";
-const CACHE_NAME=CACHE_PREFIX+"4.2.2";
-const SHELL_FILES=["./index.html","./style.css?v=4.2.2","./app.mjs?v=4.2.2","./model.mjs?v=4.2.2","./layout.mjs?v=4.2.2","./mermaid-preview.mjs?v=4.2.2","./preview.html?v=4.2.2","./vendor/mermaid-11.16.1/mermaid.min.js","./manifest.webmanifest","./icons/icon-192.png?v=4.2.2","./icons/icon-512.png?v=4.2.2"];
+const CACHE_NAME=CACHE_PREFIX+"4.2.3";
+const SHELL_FILES=["./index.html","./style.css?v=4.2.3","./app.mjs?v=4.2.3","./model.mjs?v=4.2.3","./layout.mjs?v=4.2.3","./mermaid-preview.mjs?v=4.2.3","./preview.html?v=4.2.3","./vendor/mermaid-11.16.1/mermaid.min.js","./manifest.webmanifest","./icons/icon-192.png?v=4.2.3","./icons/icon-512.png?v=4.2.3"];
 const INDEX_URL=new URL("./index.html",self.registration.scope).href;
 const SHELL_URLS=new Set(SHELL_FILES.map(path=>new URL(path,self.registration.scope).href));
 
