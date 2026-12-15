@@ -472,7 +472,14 @@ try{
     const b=await page.locator("#"+id).boundingBox();assert.ok(b&&b.x>=mobilePanel.x&&b.x+b.width<=mobilePanel.x+mobilePanel.width);
   }
   await page.locator("#shapeMenu").click();
-  const mobilePalette=await page.locator("#shapePanel").boundingBox();assert.ok(mobilePalette&&mobilePalette.y+mobilePalette.height<=mobilePanel.y);
+  await page.locator("#shapePanel").waitFor({state:"visible"});
+  await page.waitForFunction(()=>{
+    const palette=document.querySelector("#shapePanel").getBoundingClientRect(),toolbar=document.querySelector("#drawingActions").getBoundingClientRect();
+    return palette.height>0&&palette.bottom<=toolbar.top-7;
+  });
+  const mobilePalette=await page.locator("#shapePanel").boundingBox(),openToolbar=await page.locator("#drawingActions").boundingBox();
+  assert.ok(mobilePalette&&openToolbar&&mobilePalette.y+mobilePalette.height<=openToolbar.y,JSON.stringify({mobilePalette,openToolbar}));
+  assert.equal(await page.locator("#shapeMenu").getAttribute("aria-expanded"),"true");
   await page.keyboard.press("Escape");
   await page.setViewportSize({width:1280,height:800});
   assert.equal(await readLine().then(points=>points.length),2);
