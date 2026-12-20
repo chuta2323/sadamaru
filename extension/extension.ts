@@ -115,3 +115,5 @@ export function activate(context: vscode.ExtensionContext) {
   };
   context.subscriptions.push(vscode.window.registerCustomEditorProvider('sadamaru.editor', provider, {supportsMultipleEditorsPerDocument: true}));
 }
+
+export {fileFormat, readProject};

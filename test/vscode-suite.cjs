@@ -4,8 +4,7 @@ const assert = require('node:assert/strict');
 const vscode = require('vscode');
 const {chromium} = require('playwright');
 const {setTimeout: delay} = require('node:timers/promises');
-const {replaceProject} = require('../extension/extension.cjs');
-const {fileFormat, readProject} = require('../extension/document.cjs');
+const {replaceProject, fileFormat, readProject} = require('../extension/extension.cjs');
 
 /** @brief Wait for a condition inside the isolated test process. */
 async function waitFor(check, message, timeout = 20000) {
