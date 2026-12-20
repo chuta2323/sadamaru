@@ -32,5 +32,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: sadamaru-phase4
-          path: editor/.pack/*
+          include-hidden-files: true
+          path: |
+            editor/.pack/sadamaru-phase4.vsix
+            editor/.pack/sadamaru-phase4-pwa.zip
           if-no-files-found: error
