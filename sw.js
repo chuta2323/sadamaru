@@ -1,28 +1,38 @@
-/** @file sw.js @brief Versioned offline application shell for sadamaru. */
-const CACHE_PREFIX="sadamaru-shell-";
-const CACHE_NAME=CACHE_PREFIX+"4.2.3";
-const SHELL_FILES=["./index.html","./style.css?v=4.2.3","./app.mjs?v=4.2.3","./model.mjs?v=4.2.3","./layout.mjs?v=4.2.3","./mermaid-preview.mjs?v=4.2.3","./preview.html?v=4.2.3","./vendor/mermaid-11.16.1/mermaid.min.js","./manifest.webmanifest","./icons/icon-192.png?v=4.2.3","./icons/icon-512.png?v=4.2.3"];
-const INDEX_URL=new URL("./index.html",self.registration.scope).href;
-const SHELL_URLS=new Set(SHELL_FILES.map(path=>new URL(path,self.registration.scope).href));
-
-self.addEventListener("install",event=>{
-  // Fetch a complete release before activation; do not interrupt an open editor.
-  event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(SHELL_FILES.map(path=>new Request(new URL(path,self.registration.scope),{cache:"reload"})))));
-});
-
-self.addEventListener("activate",event=>{
-  // Only remove this application's obsolete caches, not other GitHub Pages apps.
-  event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>(key.startsWith(CACHE_PREFIX)&&key!==CACHE_NAME)).map(key=>caches.delete(key)))));
-});
-
-self.addEventListener("fetch",event=>{
-  const request=event.request,url=new URL(request.url);
-  if (request.method!=="GET"||url.origin!==self.location.origin||!url.href.startsWith(self.registration.scope)) return;
-  const navigation=request.mode==="navigate"&&(url.pathname===new URL("./",self.registration.scope).pathname||url.pathname===new URL(INDEX_URL).pathname);
-  if (!navigation&&!SHELL_URLS.has(url.href)) return;
-  // A single active worker serves one coherent release, even during an update.
-  event.respondWith(caches.open(CACHE_NAME).then(async cache=>{
-    const cached=await cache.match(navigation?INDEX_URL:request);
-    return cached??fetch(request);
-  }));
+const PREFIX='sadamaru-editor:'+self.registration.scope+':';
+const CACHE=PREFIX+"37ca78fe76ceea41";
+const ASSETS=["./assets/index-D8xkIDgc.js","./assets/index-VGyBLQm4.css","./icons/icon-192.png","./icons/icon-512.png","./index.html","./manifest.webmanifest","./preview.html","./vendor/mermaid-11.16.1/mermaid.min.js"];
+const RENDERER="./vendor/mermaid-11.16.1/mermaid.min.js";
+const DIGEST="GDJ773DZb7UF/nKH2fanNi6/B/9ldt36/7Ggbz4aKVQ=";
+/** @brief Reuse only verified renderer bytes from this application's previous installation.
+ * @param [in] cache Destination cache for the new build.
+ */
+async function installRenderer(cache) {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(PREFIX) || name === CACHE) continue;
+    const hit = await caches.match(RENDERER, {cacheName:name});
+    if (!hit) continue;
+    const hash = await crypto.subtle.digest('SHA-256', await hit.clone().arrayBuffer());
+    if (btoa(String.fromCharCode(...new Uint8Array(hash))) === DIGEST) return cache.put(RENDERER, hit);
+  }
+  return cache.add(new Request(RENDERER, {cache:'reload', integrity:'sha256-' + DIGEST}));
+}
+/** @brief Keep the active cache until the entire replacement is available. */
+async function installShell() {
+  const cache = await caches.open(CACHE);
+  const shell = ASSETS.filter(path => path !== RENDERER).map(path => new Request(path,{cache:'reload'}));
+  await Promise.all([cache.addAll(shell), installRenderer(cache)]);
+}
+self.addEventListener('install',event=>event.waitUntil(installShell()));
+self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE).map(key=>caches.delete(key))))));
+self.addEventListener('fetch',event=>{
+  if(event.request.method!=='GET')return;
+  const url=new URL(event.request.url);
+  if(!url.href.startsWith(self.registration.scope))return;
+  const shell=new URL('./index.html',self.registration.scope);
+  if(event.request.mode==='navigate'&&(url.href===self.registration.scope||url.href===shell.href)){
+    event.respondWith(caches.open(CACHE).then(cache=>cache.match(shell.href)).then(hit=>hit||fetch(event.request)));return;
+  }
+  if(ASSETS.some(path=>new URL(path,self.registration.scope).href===url.href)){
+    event.respondWith(caches.open(CACHE).then(cache=>cache.match(event.request)).then(hit=>hit||fetch(event.request)));
+  }
 });

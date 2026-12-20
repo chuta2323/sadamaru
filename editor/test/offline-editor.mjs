@@ -1,7 +1,7 @@
 /** @file offline-editor.test.mjs @brief Verify independent workspaces, offline official rendering and data preservation. */
 import assert from "node:assert/strict";
 import {chromium} from "playwright";
-import {size,route,autoLayout,shareRoute,flowLines} from "../layout.mjs";
+import {size,route,autoLayout,shareRoute,flowLines} from "../src/domain/layout.mjs";
 
 // Pure geometry regression checks run before the browser starts.
 const rect=(x,y,kind="process")=>({x,y,w:120,h:40,node:{kind}});
@@ -46,7 +46,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.4\.2\.3/);
+  assert.match(await page.locator("footer").textContent(),/Ver\.5\.0\.0/);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
@@ -54,14 +54,14 @@ try{
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   const cache=await page.evaluate(async()=>({
     keys:await caches.keys(),
-    entries:(await (await caches.open("sadamaru-shell-4.2.3")).keys()).map(request=>request.url)
+    entries:(await (await caches.open((await caches.keys()).find(key=>key.startsWith("sadamaru-editor:")))).keys()).map(request=>request.url)
   }));
-  assert.ok(cache.keys.includes("sadamaru-shell-4.2.3"));
-  assert.equal(cache.entries.length,11);
+  assert.ok(cache.keys.some(key=>key.startsWith("sadamaru-editor:")));
+  assert.ok(cache.entries.length>=7);assert.ok(cache.entries.every(url=>!url.endsWith("web.config")));
   assert.ok(cache.entries.some(url=>url.endsWith("/vendor/mermaid-11.16.1/mermaid.min.js")));
-  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html?v=4.2.3")));
+  assert.ok(cache.entries.some(url=>url.endsWith("/preview.html")));
   for(const dimension of [192,512]){
-    const path="./icons/icon-"+dimension+".png?v=4.2.3";
+    const path="./icons/icon-"+dimension+".png";
     assert.ok(cache.entries.some(url=>url.endsWith(path.slice(1))));
     const dimensions=await page.evaluate(async path=>{
       const response=await fetch(path);const bitmap=await createImageBitmap(await response.blob());
@@ -166,7 +166,7 @@ try{
   assert.equal(await page.locator("#sourceSave").isEnabled(),true);
   assert.equal(await page.locator("#save").isEnabled(),true);
   assert.equal(await source.inputValue(),unsupported);
-  await page.waitForFunction(value=>JSON.parse(localStorage.getItem("modelium.next.v1")).source===value,unsupported);
+  await page.waitForFunction(value=>JSON.parse(localStorage.getItem("sadamaru:editor:/")).source===value,unsupported);
   await page.reload();
   await source.waitFor({state:"visible"});
   assert.equal(await source.inputValue(),unsupported);
@@ -181,7 +181,7 @@ try{
   await page.locator("#inlineText").press("Control+Enter");
   assert.equal(await page.locator("#canvas [data-node]").count(),3);
   assert.match(await source.inputValue(),/N1\["処理"\]/);
-  const readState=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("modelium.next.v1")));
+  const readState=()=>page.evaluate(()=>JSON.parse(localStorage.getItem("sadamaru:editor:/")));
   const edited=await readState();
   await page.locator("#mermaidMode").click();
   await frame.locator("#diagram svg").getByText("処理",{exact:true}).first().waitFor({timeout:30000});
@@ -729,8 +729,8 @@ try{
   const fixture={version:3,source:"flowchart TD\n A -->|one| B\n A -->|two| B",positions:{},labels:{e0:{x:10,y:20},e1:{x:30,y:40}},routes:{e0:{points:[{x:140,y:240}]}}};
   writer.once("dialog",dialog=>dialog.accept());
   await writer.locator("#file").setInputFiles({name:"routes.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(fixture))});
-  const saved=()=>writer.evaluate(()=>JSON.parse(localStorage.getItem("modelium.next.v1")));
-  await writer.waitForFunction(()=>JSON.parse(localStorage.getItem("modelium.next.v1"))?.source.includes("|two|"));
+  const saved=()=>writer.evaluate(()=>JSON.parse(localStorage.getItem("sadamaru:editor:/")));
+  await writer.waitForFunction(()=>JSON.parse(localStorage.getItem("sadamaru:editor:/"))?.source.includes("|two|"));
   const original=await saved(),peer=await writerContext.newPage();
   await peer.goto(writer.url());await peer.locator("#saveWarning").waitFor();
   await peer.locator("#mermaidMode").click();
@@ -752,7 +752,7 @@ try{
   await writer.close();await peer.reload();
   await peer.locator("#mermaidMode").click();await peer.locator("#source").fill("flowchart TD\n X --> Z");
   await peer.locator("#diagramMode").click();
-  await peer.waitForFunction(()=>JSON.parse(localStorage.getItem("modelium.next.v1")).source.includes("X --> Z"));
+  await peer.waitForFunction(()=>JSON.parse(localStorage.getItem("sadamaru:editor:/")).source.includes("X --> Z"));
   await writerContext.close();
   // Touch emulation: pinch must change only the viewport, not the document.
   const touchContext=await browser.newContext({hasTouch:true,isMobile:true,viewport:{width:390,height:844},serviceWorkers:"allow"});

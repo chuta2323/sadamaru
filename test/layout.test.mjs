@@ -1,7 +1,7 @@
 /** @file layout.test.mjs @brief Regression tests for direct manipulation geometry. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {size,flowLines,ports,nearestPort,route,snap,nextNodePosition,moveRouteHandle} from "../layout.mjs";
+import {size,flowLines,ports,nearestPort,route,snap,nextNodePosition,moveRouteHandle} from "../editor/src/domain/layout.mjs";
 const a={x:100,y:100,w:140,h:60,node:{kind:"process"}};
 const b={x:400,y:300,w:140,h:60,node:{kind:"decision"}};
 test("rectangle and diamond expose eight outline ports",()=>{

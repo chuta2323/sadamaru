@@ -1,6 +1,7 @@
 /** @file @brief Run the existing editor behavior suite against the new build and test the shared Webview. */
 import assert from 'node:assert/strict';
-import {readFile, writeFile, unlink} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {readFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {extname, resolve, sep} from 'node:path';
 import {spawn} from 'node:child_process';
@@ -30,21 +31,9 @@ const server = createServer(async (request, response) => {
 server.listen(8765, '127.0.0.1');
 await once(server, 'listening');
 
-const generated = new URL('./current-behavior.generated.mjs', import.meta.url);
 try {
-  // Reuse the public editor's test unchanged in its repository. The adapter below
-  // changes only import paths and assertions about the renamed cache/storage slots.
-  const suite = await readFile(new URL('../../test/offline-editor.test.mjs', import.meta.url), 'utf8');
-  const stateReader = suite.indexOf('  await page.goto(');
-  assert.ok(stateReader > 0);
-  const adapted = (suite.slice(0, stateReader) + suite.slice(stateReader).replaceAll('modelium.next.v1', 'sadamaru:editor:/'))
-    .replace('"../layout.mjs"', '"../src/domain/layout.mjs"')
-    .replace('caches.open("sadamaru-shell-4.2.3")', 'caches.open((await caches.keys()).find(key=>key.startsWith("sadamaru-editor:")))')
-    .replace('assert.ok(cache.keys.includes("sadamaru-shell-4.2.3"));', 'assert.ok(cache.keys.some(key=>key.startsWith("sadamaru-editor:")));')
-    .replace('assert.equal(cache.entries.length,11);', 'assert.ok(cache.entries.length>=7);assert.ok(cache.entries.every(url=>!url.endsWith("web.config")));')
-    .replaceAll('?v=4.2.3', '');
-  await writeFile(generated, adapted);
-  const child = spawn(process.execPath, [generated.pathname], {stdio:'inherit'});
+  const suite = new URL('./offline-editor.mjs', import.meta.url);
+  const child = spawn(process.execPath, [fileURLToPath(suite)], {stdio:'inherit'});
   const [code] = await once(child, 'exit');
   assert.equal(code, 0, 'existing diagram, layout, exports, offline and recovery behaviors');
 
@@ -119,6 +108,5 @@ try {
     await browser.close();
   }
 } finally {
-  await unlink(generated).catch(() => {});
   server.close();
 }
