@@ -5,12 +5,15 @@ const LEGACY_KEY = 'modelium.next.v1';
 
 /** @brief Recover old work, preserving the legacy slot for rollback. */
 export function browserHost(): EditorHost {
-  const key = 'sadamaru:editor:' + new URL('./', location.href).pathname;
+  const path = new URL('./', location.href).pathname;
+  const key = 'sadamaru:editor:' + path;
   const events = new AbortController();
   let baseline: string | null = null;
   let snapshot: string | undefined;
   let writable = !navigator.locks;
   let blocked = false;
+  let declinedRecovery = false;
+  let initialSnapshot: string | undefined;
   let releaseWriter: (() => void) | undefined;
   let callbacks: Parameters<EditorHost['start']>[0];
 
@@ -82,9 +85,18 @@ export function browserHost(): EditorHost {
       callbacks = target;
       try {
         baseline = localStorage.getItem(key);
-        const text = baseline ?? localStorage.getItem(LEGACY_KEY);
-        if (text) {
-          target.load(text);
+        if (baseline !== null) {
+          target.load(baseline);
+        } else {
+          const previous = localStorage.getItem(LEGACY_KEY);
+          if (previous !== null) {
+            const originalPath = location.hostname === 'chuta2323.github.io' ? '/sadamaru/' : '/';
+            if (path === originalPath || window.confirm('旧版の保存図面を、この配信先に復元しますか？')) {
+              target.load(previous);
+            } else {
+              declinedRecovery = true;
+            }
+          }
         }
       } catch {
         blocked = true;
@@ -103,6 +115,11 @@ export function browserHost(): EditorHost {
       acquireLock();
     },
     update(text) {
+      if (declinedRecovery) {
+        initialSnapshot ??= text;
+        if (text === initialSnapshot) return;
+        declinedRecovery = false;
+      }
       snapshot = text;
       persist();
     },

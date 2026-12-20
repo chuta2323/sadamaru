@@ -1,33 +1,39 @@
 /** @file @brief Workspace markup shared by the browser and VS Code. */
 
+import type {Ref} from 'react';
+import type {WorkspaceMode, WorkspaceView} from '../application/workspace-view.ts';
 import {Footer} from './Footer.tsx';
 
 /** @brief Render the existing editor controls with stable DOM identifiers. */
-export function Workspace() {
+export function Workspace({view, canvasRef, selectMode, changeSource, undo, redo}: {
+  view: WorkspaceView; canvasRef: Ref<SVGSVGElement>;
+  selectMode: (mode: WorkspaceMode) => void; changeSource: (value: string) => void;
+  undo: () => void; redo: () => void;
+}) {
   return <>
 <main className="wrap">
   <section className="shell" aria-label="エディター">
     <nav className="workspace-bar" aria-label="編集画面と履歴">
       <div className="tabs" role="tablist" aria-label="編集画面">
-        <button id="diagramMode" type="button" className="icon-button" aria-label="UML作図" title="UML作図" role="tab" aria-selected="true" aria-controls="workspace" aria-pressed="true">
+        <button id="diagramMode" type="button" className="icon-button" aria-label="UML作図" title="UML作図" role="tab" aria-selected={view.mode === "diagram"} aria-controls="workspace" aria-pressed={view.mode === "diagram"} onClick={() => selectMode("diagram")}>
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <rect x="8" y="2" width="8" height="6" rx="1"/>
 <path d="M12 8v6M6 16v-3h12v3"/>
 <rect x="2" y="16" width="8" height="6" rx="1"/>
 <rect x="14" y="16" width="8" height="6" rx="1"/></svg></button>
-        <button id="tableMode" type="button" className="icon-button" aria-label="状態遷移表" title="状態遷移表" role="tab" aria-selected="false" aria-controls="tableWorkspace" aria-pressed="false" hidden>
+        <button id="tableMode" type="button" className="icon-button" aria-label="状態遷移表" title="状態遷移表" role="tab" aria-selected={view.mode === "table"} aria-controls="tableWorkspace" aria-pressed={view.mode === "table"} onClick={() => selectMode("table")} hidden={!view.tableAvailable}>
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <rect x="3" y="4" width="18" height="16" rx="2"/>
 <path d="M3 9h18M3 14h18M10 4v16M16 4v16"/></svg></button>
-        <button id="mermaidMode" type="button" className="icon-button" aria-label="Mermaid" title="Mermaid" role="tab" aria-selected="false" aria-controls="mermaidWorkspace" aria-pressed="false">
+        <button id="mermaidMode" type="button" className="icon-button" aria-label="Mermaid" title="Mermaid" role="tab" aria-selected={view.mode === "mermaid"} aria-controls="mermaidWorkspace" aria-pressed={view.mode === "mermaid"} onClick={() => selectMode("mermaid")}>
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <path d="M3 18V6l5 6 5-6v12M18 6v12M15 15l3 3 3-3"/></svg></button>
       </div>
       <div className="toolbar">
-<button type="button" id="undo" className="icon-button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す (Ctrl+Z)">
+<button type="button" id="undo" onClick={undo} disabled={!view.canUndo} className="icon-button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す (Ctrl+Z)">
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 <path d="M4 9h10a6 6 0 0 1 0 12h-3 M9 4 4 9l5 5"/></svg></button>
-<button type="button" id="redo" className="icon-button" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す (Ctrl+Shift+Z)">
+<button type="button" id="redo" onClick={redo} disabled={!view.canRedo} className="icon-button" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す (Ctrl+Shift+Z)">
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 <path d="M20 9H10a6 6 0 0 0 0 12h3 M15 4l5 5-5 5"/></svg></button>
 <button id="shortcutHelp" type="button" className="icon-button" aria-label="キーボードショートカット" title="キーボードショートカット" >
@@ -109,7 +115,7 @@ export function Workspace() {
 <div id="edgePalette" className="palette"></div></div>
         </div>
         <div id="surface">
-<svg id="canvas" tabIndex={0} xmlns="http://www.w3.org/2000/svg" aria-label="編集図面"></svg>
+<svg ref={canvasRef} id="canvas" tabIndex={0} xmlns="http://www.w3.org/2000/svg" aria-label="編集図面"></svg>
 <textarea id="inlineText" rows={1} maxLength={1000} aria-label="図面の文字を直接編集" autoComplete="off" autoCapitalize="off" spellCheck="false" enterKeyHint="next" hidden></textarea>
 <select id="messageTarget" aria-label="メッセージの接続先" hidden></select>
 <button id="nodeWell" type="button" aria-label="接続先の図形を追加" title="接続先の図形を追加 (Enter)" hidden>+</button>
@@ -118,27 +124,11 @@ export function Workspace() {
         </div>
       </div>
     </section>
-    <section id="tableWorkspace" className="panel transition-workspace" role="tabpanel" aria-labelledby="tableMode" hidden>
-      <div className="transition-head">
-<span>状態遷移表 · 図から自動生成</span>
-<span>セルを選択して補足を編集</span></div>
-      <div className="transition-pagers">
-<div id="tableRowsPager" hidden>
-<button id="tablePrevRows" type="button" aria-label="前の状態">‹</button>
-<span>状態 <span id="tableRowIndicator"></span></span>
-<button id="tableNextRows" type="button" aria-label="次の状態">›</button></div>
-<div id="tableColumnsPager" hidden>
-<button id="tablePrevColumns" type="button" aria-label="前のイベント">‹</button>
-<span>イベント <span id="tableColumnIndicator"></span></span>
-<button id="tableNextColumns" type="button" aria-label="次のイベント">›</button></div></div>
-      <div id="transitionScroll" className="transition-scroll">
-<p id="tableEmpty" hidden>遷移を追加するとイベント列が生成されます。</p>
-<div id="transitionContent"></div></div>
-    </section>
+    <section id="tableWorkspace" className="panel transition-workspace" role="tabpanel" aria-labelledby="tableMode" hidden/>
     <section id="mermaidWorkspace" role="tabpanel" aria-labelledby="mermaidMode" hidden>
 <section id="codePanel" className="code">
 <label htmlFor="source">Mermaid</label>
-<textarea id="source" spellCheck="false" autoCapitalize="off" autoCorrect="off" aria-label="Mermaidコード"></textarea>
+<textarea id="source" value={view.source} onChange={event => changeSource(event.target.value)} disabled={view.sourceDisabled} spellCheck="false" autoCapitalize="off" autoCorrect="off" aria-label="Mermaidコード"></textarea>
 <div id="codeStatus" role="status"></div></section>
 <section className="previewPanel" aria-label="Mermaid公式プレビュー">
 <div className="previewHeader">
@@ -149,15 +139,6 @@ export function Workspace() {
   
 <Footer/>
 </main>
-<dialog id="tableNoteDialog" aria-labelledby="tableNoteHeading">
-<div className="dialog-head">
-<h2 id="tableNoteHeading"></h2></div>
-<label htmlFor="tableNoteText">補足（空欄で削除）</label>
-<textarea id="tableNoteText" rows={7} maxLength={4000}></textarea>
-<p id="tableNoteError" role="alert"></p>
-<div className="table-note-actions">
-<button id="tableNoteCancel" type="button">キャンセル</button>
-<button id="tableNoteSave" type="button">反映</button></div></dialog>
 <dialog id="helpDialog" aria-labelledby="helpHeading">
 <div className="dialog-head">
 <h2 id="helpHeading">キーボードショートカット</h2>

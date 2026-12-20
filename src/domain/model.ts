@@ -1,7 +1,24 @@
-/** @file model.mjs @brief Conservative Mermaid parser and serializer for graphical editing. */
+/** @file @brief Conservative Mermaid parser and serializer for graphical editing. */
 export const TYPES={flow:["フローチャート","flowchart TD"],class:["クラス図","classDiagram"],state:["ステートマシン図","stateDiagram-v2"],sequence:["シーケンス図","sequenceDiagram"]};
 export const NODE_TYPES={flow:{terminal:"開始・終了",process:"処理",decision:"分岐",io:"入出力"},class:{class:"クラス"},state:{state:"状態",start:"開始",end:"終了"},sequence:{participant:"参加者",actor:"アクター"}};
 export const EDGE_TYPES={flow:{"-->":"矢印","---":"実線","-.->":"点線","==>":"太線"},class:{"-->":"有向関連","--":"関連","<|--":"汎化","..|>":"実現","..>":"依存","o--":"集約","*--":"合成","<|..":"実現（逆）","--|>":"汎化（逆）"},state:{"-->":"遷移"},sequence:{"->>":"同期メッセージ","-->>":"応答","-)":"非同期","--)":"非同期（点線）"}};
+/** @brief Supported Mermaid diagram families. */
+export type DiagramType = keyof typeof TYPES;
+/** @brief A node as read before its implicit attributes are filled in. */
+interface NodeDescriptor {id: string; kind?: string; label?: string}
+/** @brief Editable shape, including class members when present. */
+export interface DiagramNode {id: string; kind: string; label: string; members: string[]}
+/** @brief Directed relationship between two nodes. */
+export interface DiagramEdge {id: string; from: string; to: string; op: string; label: string}
+/** @brief Validated editable Mermaid model. */
+export interface Graph {type: DiagramType; direction: string; nodes: DiagramNode[]; edges: DiagramEdge[]; comments: string[]}
+/** @brief Sparse matrix derived from a state diagram. */
+export interface TransitionTable {
+  rows: DiagramNode[];
+  events: string[];
+  cells: Map<string, {to: string; name: string; label: string}[]>;
+  names: Map<string, string>;
+}
 const ID="[A-Za-z_][A-Za-z0-9_]*";
 const VALID_ID=new RegExp("^"+ID+"$");
 const HEADERS={flow:/^(?:flowchart|graph)\s+(TD|TB|BT|LR|RL)$/i,class:/^classDiagram$/,state:/^stateDiagram(?:-v2)?$/,sequence:/^sequenceDiagram$/};
@@ -11,7 +28,7 @@ const CLASS_PATTERN=new RegExp("^class\\s+("+ID+")(?:\\s*\\[\"([^\"]*)\"\\])?\\s
 const FIELD_PATTERN=new RegExp("^("+ID+")\\s*:\\s*(.+)$");
 const STATE_PATTERN=new RegExp('^state\\s+"([^"]+)"\\s+as\\s+('+ID+')$');
 const SEQUENCE_PATTERN=new RegExp("^(participant|actor)\\s+("+ID+")(?:\\s+as\\s+(.+))?$");
-const EDGE_PATTERNS=Object.fromEntries(["class","state","sequence"].map(type=>{
+const EDGE_PATTERNS=Object.fromEntries((["class","state","sequence"] as const).map(type=>{
   const ops=Object.keys(EDGE_TYPES[type]).sort((a,b)=>b.length-a.length).map(x=>x.replace(/[.*+?^$\x7b\x7d()|[\]\\]/g,"\\$&")).join("|");
   const token=type==="state"?ID+"|\\[\\*\\]":ID;
   return [type,new RegExp("^("+token+")\\s*("+ops+")\\s*("+token+")(?:\\s*:\\s*(.*))?$")];
@@ -20,13 +37,13 @@ const EDGE_PATTERNS=Object.fromEntries(["class","state","sequence"].map(type=>{
  * @param [in] source Mermaid text.
  * @return Diagram type or null.
  */
-export function detectType(source) {
+export function detectType(source: string): DiagramType | null {
   let front=false;
   for(const raw of source.split(/\r?\n/)){
     const line=raw.trim();
     if(line==="---"){front=!front;continue;}
     if(front||!line||line.startsWith("%%"))continue;
-    return Object.keys(HEADERS).find(k=>HEADERS[k].test(line))??null;
+    return (Object.keys(HEADERS) as DiagramType[]).find(k=>HEADERS[k].test(line))??null;
   }
   return null;
 }
@@ -34,7 +51,7 @@ export function detectType(source) {
  * @param [in] raw Label.
  * @return Safe label.
  */
-function text(raw){
+function text(raw: string){
   const s=String(raw).trim();
   if(/["\r\n;<>|{}\x00-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s;
@@ -43,7 +60,7 @@ function text(raw){
  * @param [in] raw Source label.
  * @return Validated multiline label.
  */
-function decodeLabel(raw){
+function decodeLabel(raw: string){
   const s=String(raw).replace(/<br\s*\/?>/gi,"\n").trim();
   if(/["\r;<>|{}\x00-\x09\x0b-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s;
@@ -52,7 +69,7 @@ function decodeLabel(raw){
  * @param [in] raw Editable label.
  * @return Mermaid-compatible label.
  */
-function encodeLabel(raw){
+function encodeLabel(raw: string){
   const s=String(raw).replace(/\r\n?/g,"\n").trim();
   if(/["\r;<>|{}\x00-\x09\x0b-\x1f]/.test(s)||s.includes("%%"))throw Error("GUI未対応の文字です。コードで編集してください。");
   return s.replace(/\n/g,"<br/>");
@@ -61,7 +78,7 @@ function encodeLabel(raw){
  * @param [in] raw Source label.
  * @return Label.
  */
-function label(raw){
+function label(raw: string){
   const s=raw.trim();
   return decodeLabel(s.startsWith('"')&&s.endsWith('"')?s.slice(1,-1):s);
 }
@@ -69,11 +86,11 @@ function label(raw){
  * @param [in] raw Node expression.
  * @return Node descriptor.
  */
-function flowNode(raw){
+function flowNode(raw: string): NodeDescriptor{
   const m=raw.trim().match(FLOW_NODE_PATTERN);
   if(!m)throw Error("未対応の図形ID");
   if(!m[2])return {id:m[1]};
-  for(const [kind,re] of [["terminal",/^\(\[(.+)\]\)$/],["decision",/^\{(.+)\}$/],["io",/^\[\/(.+)\/\]$/],["process",/^\[(.+)\]$/]]){
+  for(const [kind,re] of ([["terminal",/^\(\[(.+)\]\)$/],["decision",/^\{(.+)\}$/],["io",/^\[\/(.+)\/\]$/],["process",/^\[(.+)\]$/]] as const)){
     const x=m[2].match(re);
     if(x){
       const value=label(x[1]);
@@ -88,7 +105,7 @@ function flowNode(raw){
  * @param [in] line Statement.
  * @return Edge descriptor or null.
  */
-function edgeParts(type,line){
+function edgeParts(type: DiagramType, line: string){
   if(type==="flow"){
     const m=line.match(/^(.*?)\s*(-->|---|-.->|==>)\s*(?:\|([^|]*)\|\s*)?(.+)$/);
     return m?{a:flowNode(m[1]),b:flowNode(m[4]),op:m[2],label:label(m[3]??"")}:null;
@@ -102,13 +119,16 @@ function edgeParts(type,line){
  * @param [in] source Mermaid text.
  * @return Graph.
  */
-export function parse(source){
+export function parse(source: string): Graph{
   if(typeof source!=="string"||source.length>MAX_SOURCE)throw Error("コードが長すぎます。");
   const type=detectType(source);
   if(!type)throw Error("未対応の図種です。");
-  const graph={type,direction:"TD",nodes:[],edges:[],comments:[]},nodes=new Map(),lines=source.split(/\r?\n/);
-  let header=false,member=null;
-  const ensure=n=>{
+  const graph: Graph = {type,direction:"TD",nodes:[],edges:[],comments:[]};
+  const nodes = new Map<string, DiagramNode>();
+  const lines = source.split(/\r?\n/);
+  let header = false;
+  let member: DiagramNode | null = null;
+  const ensure = (n: NodeDescriptor): DiagramNode => {
     if(!VALID_ID.test(n.id)||["__proto__","constructor","prototype"].includes(n.id))throw Error("不正なID");
     if(type==="state"&&["__start","__end"].includes(n.id)){
       if(n.kind)throw Error("開始・終了用の予約IDです。");
@@ -120,7 +140,7 @@ export function parse(source){
     }else if(n.kind){
       old.kind=n.kind;old.label=n.label??n.id;
     }
-    return nodes.get(n.id);
+    return nodes.get(n.id)!;
   };
   for(let i=0;i<lines.length;i++){
     const line=lines[i].trim();
@@ -169,7 +189,7 @@ export function parse(source){
       if(type==="flow"){ensure(flowNode(line));continue;}
       if(type==="state"&&VALID_ID.test(line)&&!["__start","__end"].includes(line)){ensure({id:line});continue;}
       throw Error("GUI未対応の構文です。");
-    }catch(error){throw Error((i+1)+"行目: "+error.message);}
+    }catch(error){throw Error((i+1)+"行目: "+(error instanceof Error ? error.message : String(error)));}
   }
   if(!header||member)throw Error("未完了の宣言です。");
   graph.nodes=[...nodes.values()];
@@ -182,15 +202,16 @@ export function parse(source){
  * @param [in] graph Editable graph.
  * @return Mermaid source.
  */
-export function serialize(graph){
+export function serialize(graph: Graph){
   const {type}=graph,out=[type==="flow"?"flowchart "+graph.direction:TYPES[type][1],...graph.comments];
   if(["class","state"].includes(type)&&graph.direction!=="TD"){out.push("  direction "+graph.direction);}
-  const id=x=>type==="state"&&["__start","__end"].includes(x)?"[*]":x;
+  const id=(x: string)=>type==="state"&&["__start","__end"].includes(x)?"[*]":x;
   for(const n of graph.nodes){
     if(!VALID_ID.test(n.id)||!Object.hasOwn(NODE_TYPES[type],n.kind))throw Error("不正な図形");
     const name=encodeLabel(n.label),q='"'+name+'"';
     if(type==="flow"){
-      out.push("  "+n.id+{process:"["+q+"]",decision:"{"+q+"}",terminal:"(["+q+"])",io:"[/"+q+"/]"}[n.kind]);
+      const delimiters: Record<string, string> = {process:"["+q+"]",decision:"{"+q+"}",terminal:"(["+q+"])",io:"[/"+q+"/]"};
+      out.push("  "+n.id+delimiters[n.kind]);
     }else if(type==="class"){
       out.push("  class "+n.id+(name===n.id?"":"["+q+"]"));
       for(const m of n.members){out.push("  "+n.id+" : "+text(m));}
@@ -222,7 +243,7 @@ export function serialize(graph){
  * @param [in] kind Node type.
  * @return Identifier.
  */
-export function newId(graph,kind){
+export function newId(graph: Graph, kind: string){
   if(graph.type==="state"&&["start","end"].includes(kind)){
     const id="__"+kind;
     if(graph.nodes.some(n=>n.id===id))throw Error("開始・終了は各1個までです。");
@@ -236,7 +257,7 @@ export function newId(graph,kind){
  * @param [in] type Diagram type.
  * @return Source.
  */
-export function example(type){
+export function example(type: DiagramType){
   return {flow:'flowchart TD\n  A(["開始"]) --> B{"判定"}\n  B -->|Yes| C["処理"]\n  B -->|No| D(["終了"])\n  C --> D\n',class:'classDiagram\n  class User\n  User : +name\n  User : +login()\n  class Service\n  Service : +authenticate()\n  User --> Service : uses\n',state:'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Running : start\n  Running --> Idle : stop\n  Idle --> [*]\n',sequence:'sequenceDiagram\n  actor User as 利用者\n  participant App as アプリ\n  participant DB\n  User->>App: 要求\n  App->>DB: 検索\n  DB-->>App: 結果\n  App-->>User: 応答\n'}[type]??"";
 }
 
@@ -244,7 +265,7 @@ export function example(type){
  * @param [in] value Transition label.
  * @return Event text; empty means no explicit event.
  */
-export function transitionEvent(value){
+export function transitionEvent(value: string){
   const label=value.trim();
   const guarded=label.match(/^([^\[\]\n]*?)\s*\[[^\[\]]+\]\s*(?:\/[\s\S]*)?$/);
   if(guarded)return guarded[1].trim();
@@ -256,18 +277,18 @@ export function transitionEvent(value){
  * @param [in] graph Parsed statechart.
  * @return Rows, event columns and transition cells.
  */
-export function transitionTable(graph){
+export function transitionTable(graph: Graph): TransitionTable{
   if(graph.type!=="state")throw Error("ステートマシン図ではありません。");
-  const counts=new Map();
+  const counts = new Map<string, number>();
   for(const n of graph.nodes){counts.set(n.label,(counts.get(n.label)??0)+1);}
-  const names=new Map(graph.nodes.map(n=>[n.id,counts.get(n.label)>1?n.label+" ("+n.id+")":n.label]));
+  const names=new Map(graph.nodes.map(n=>[n.id,(counts.get(n.label) ?? 0)>1?n.label+" ("+n.id+")":n.label]));
   const rows=graph.nodes.filter(n=>n.kind!=="end").sort((a,b)=>Number(b.kind==="start")-Number(a.kind==="start"));
   const events=[...new Set(graph.edges.map(e=>transitionEvent(e.label)))];
-  const cells=new Map();
+  const cells: TransitionTable["cells"] = new Map();
   for(const e of graph.edges){
     const event=transitionEvent(e.label),key=JSON.stringify([e.from,event]);
     if(!cells.has(key)){cells.set(key,[]);}
-    cells.get(key).push({to:e.to,name:names.get(e.to),label:e.label});
+    cells.get(key)!.push({to:e.to,name:names.get(e.to) ?? e.to,label:e.label});
   }
   return {rows,events,cells,names};
 }
@@ -277,7 +298,7 @@ export function transitionTable(graph){
  * @param [in] event Event text.
  * @return Cell text.
  */
-export function transitionCell(table,from,event){
+export function transitionCell(table: TransitionTable, from: string, event: string){
   const edges=table.cells.get(JSON.stringify([from,event]))??[];
   return edges.length?edges.map(e=>e.name+(e.label!==event?"\n"+e.label:"")).join("\n\n"):"—";
 }
@@ -286,8 +307,8 @@ export function transitionCell(table,from,event){
  * @param [in] notes Supplemental notes keyed by serialized state/event pair.
  * @return CSV text including BOM.
  */
-export function transitionCsv(table,notes=new Map()){
-  const quote=value=>{
+export function transitionCsv(table: TransitionTable, notes: ReadonlyMap<string, string> = new Map()){
+  const quote=(value: string | undefined)=>{
     const s=String(value);
     // Prevent formula execution in spreadsheet applications.
     return '"'+(/^[\s\uFEFF]*[=+\-@]/.test(s)||/^[\t\r\n]/.test(s)?"'":"")+s.replace(/"/g,'""')+'"';

@@ -11,7 +11,7 @@ export interface TransitionNote {
 }
 
 /** @brief Identifies the cell and the existing supplement being edited. */
-interface NoteTarget {
+export interface NoteTarget {
   from: string;
   event: string;
   stateName: string;

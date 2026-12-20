@@ -41,6 +41,28 @@ try {
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
+    // An old unscoped record must not silently populate an unrelated subpath.
+    const recovery = await browser.newContext();
+    try {
+      const original = JSON.stringify({version:3, source:'flowchart TD\n A[LegacyOnly]', positions:{}, labels:{}, routes:{}});
+      await recovery.addInitScript(value => {
+        if (window === window.top) localStorage.setItem('modelium.next.v1', value);
+      }, original);
+      const isolated = await recovery.newPage();
+      isolated.once('dialog', dialog => dialog.dismiss());
+      await isolated.goto(URL_BASE + '/one/');
+      await isolated.locator('#canvas [data-node]').first().waitFor();
+      assert.equal(await isolated.locator('#canvas').getByText('LegacyOnly', {exact:true}).count(), 0);
+      assert.equal(await isolated.evaluate(() => localStorage.getItem('sadamaru:editor:/one/')), null);
+      isolated.once('dialog', dialog => dialog.accept());
+      await isolated.reload();
+      await isolated.locator('#canvas').getByText('LegacyOnly', {exact:true}).waitFor();
+      assert.equal(await isolated.evaluate(() => localStorage.getItem('modelium.next.v1')), original);
+    } finally {
+      await recovery.close();
+    }
+    console.log('PASS legacy recovery consent for another deployment path');
+
     // Simulate two updates. One cache contains the expected renderer, the other is stale.
     await page.goto(URL_BASE + '/manifest.webmanifest');
     await page.evaluate(async () => {

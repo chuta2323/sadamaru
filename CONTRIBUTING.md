@@ -33,4 +33,4 @@ PRのCIでは配布ファイルを生成します。公開時はPagesの配信�
 
 ## 状態遷移表の補足を変更したとき
 
-補足の確定は `src/engine/app.mjs` の `tableNoteSave` で受け取り、`src/application/transition-notes.ts` で項目を検証して更新します。`persist` が図面をホストへ渡します。PWAは `src/platform/browser.ts` でブラウザに自動保存し、VS Codeは `extension/extension.ts` から標準の文書編集を適用します。
+補足の確定は `src/engine/app.ts` の `saveTableNote` で受け取り、`src/application/transition-notes.ts` で項目を検証して更新します。`persist` が図面をホストへ渡します。PWAは `src/platform/browser.ts` でブラウザに自動保存し、VS Codeは `extension/extension.ts` から標準の文書編集を適用します。

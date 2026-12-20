@@ -1,8 +1,8 @@
 /** @file @brief Smoke-test the reused parser and layout under the new module boundary. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parse, serialize, example, transitionTable} from '../src/domain/model.mjs';
-import {autoLayout, route, recordSegments} from '../src/domain/layout.mjs';
+import {parse, serialize, example, transitionTable} from '../src/domain/model.ts';
+import {autoLayout, route, recordSegments} from '../src/domain/layout.ts';
 
 for (const type of ['flow', 'class', 'state', 'sequence']) {
   test(type + ' round trips and produces a layout', () => {

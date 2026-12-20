@@ -1,7 +1,7 @@
 /** @file model.test.mjs @brief Basic Mermaid round-trip and loss prevention. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import {TYPES,parse,serialize,example,newId,detectType,transitionEvent,transitionTable,transitionCell,transitionCsv} from "../src/domain/model.mjs";
+import {TYPES,parse,serialize,example,newId,detectType,transitionEvent,transitionTable,transitionCell,transitionCsv} from "../src/domain/model.ts";
 for(const type of Object.keys(TYPES)){
   test(type+" round trip",()=>{
     const graph=parse(example(type)),next=parse(serialize(graph));

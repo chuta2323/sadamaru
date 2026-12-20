@@ -1,4 +1,26 @@
-/** @file layout.mjs @brief Diagram-specific automatic layout and connector geometry. */
+/** @file @brief Diagram-specific automatic layout and connector geometry. */
+import type {DiagramNode, DiagramType, Graph} from './model.ts';
+
+/** @brief Position in diagram coordinates. */
+export interface Point {x: number; y: number}
+/** @brief Drawing dimensions. */
+interface Dimensions {w: number; h: number}
+/** @brief Bounds with the optional shape used to calculate ports. */
+export interface Rectangle extends Point, Dimensions {node?: Pick<DiagramNode, 'kind'>}
+/** @brief Explicit connector geometry and optional message position. */
+export interface RouteGeometry {
+  fromPort?: string;
+  toPort?: string;
+  points?: Point[];
+  mode?: 'straight' | 'orthogonal';
+  sequenceY?: number;
+}
+/** @brief Bounded segment and its orientation, used to score crossings. */
+export interface Segment {left: number; right: number; top: number; bottom: number; vertical: boolean; horizontal: boolean}
+/** @brief Endpoint and escape-point pair for a route candidate. */
+interface EndpointPair {start: Point; end: Point; first: Point; last: Point}
+/** @brief Cached obstacle and previous-edge costs for a candidate segment. */
+interface SegmentCost {hits: number; conflict: {parallel: number; crossings: number} | null}
 const GRID_SIZE=20;
 const NODE_GAP=40,PORT_CLEARANCE=12,EDGE_SPACING=10;
 const MAX_LANES=6;
@@ -6,21 +28,21 @@ const MAX_LANES=6;
  * @param [in] value Label text.
  * @return Conservative width in drawing units.
  */
-function labelWidth(value){
+function labelWidth(value: string){
   return Math.max(...value.split("\n").map(line=>Array.from(line).reduce((width,c)=>width+characterWidth(c),0)));
 }
 /** @brief Estimate the width of one Unicode code point.
  * @param [in] c Character.
  * @return Width in drawing units.
  */
-function characterWidth(c){return c.codePointAt(0)<128?("MW@%".includes(c)?13:9):14;}
+function characterWidth(c: string){return (c.codePointAt(0) ?? 0)<128?("MW@%".includes(c)?13:9):14;}
 /** @brief Wrap a flow label to fit the actual shape width without changing its text.
  * @param [in] label Source label, including explicit line breaks.
  * @param [in] kind Flow shape.
  * @param [in] width Drawing width.
  * @return Visual lines.
  */
-export function flowLines(label,kind,width=160){
+export function flowLines(label: string, kind: string, width=160){
   const available=Math.max(14,kind==="decision"?width*.60:width-(kind==="io"?48:24));
   const lines=[];
   let line="",widthUsed=0;
@@ -39,18 +61,18 @@ export function flowLines(label,kind,width=160){
  * @param [in] value Required size.
  * @return Size in double-grid units, within the supported size limit.
  */
-function compactSize(value){return Math.min(4000,Math.ceil(value/(2*GRID_SIZE))*2*GRID_SIZE);}
+function compactSize(value: number){return Math.min(4000,Math.ceil(value/(2*GRID_SIZE))*2*GRID_SIZE);}
 /** @brief Snap a coordinate to the drawing grid.
  * @param [in] value Coordinate.
  * @return Snapped coordinate.
  */
-export function snap(value){return Math.round(value/GRID_SIZE)*GRID_SIZE;}
+export function snap(value: number){return Math.round(value/GRID_SIZE)*GRID_SIZE;}
 /** @brief Calculate a node's drawing dimensions.
  * @param [in] node Node.
  * @param [in] type Diagram family.
  * @return Dimensions.
  */
-export function size(node,type){
+export function size(node: DiagramNode, type: DiagramType){
   if(node.kind==="start"||node.kind==="end")return {w:40,h:40};
   const extraLines=node.label.split("\n").length-1;
   if(type==="class")return {w:compactSize(Math.max(160,labelWidth(node.label)+24,...node.members.map(m=>labelWidth(m)+24))),h:compactSize(Math.max(80,42+extraLines*16+node.members.length*18))};
@@ -64,32 +86,32 @@ export function size(node,type){
  * @param [in] graph Graph model.
  * @return Map from node ID to coordinates.
  */
-export function autoLayout(graph){
-  const result=new Map();
+export function autoLayout(graph: Graph){
+  const result=new Map<string, Point>();
   if(graph.type==="sequence"){
     let x=60;
     for(const n of graph.nodes){result.set(n.id,{x,y:40});x+=size(n,graph.type).w+60;}
     return result;
   }
-  const indegree=new Map(graph.nodes.map(n=>[n.id,0])),out=new Map(graph.nodes.map(n=>[n.id,[]]));
+  const indegree=new Map(graph.nodes.map(n=>[n.id,0])),out=new Map<string, string[]>(graph.nodes.map(n=>[n.id,[]]));
   for(const e of graph.edges){
     if(e.from===e.to||!out.has(e.from)||!indegree.has(e.to))continue;
-    out.get(e.from).push(e.to);indegree.set(e.to,indegree.get(e.to)+1);
+    out.get(e.from)!.push(e.to);indegree.set(e.to,(indegree.get(e.to) ?? 0)+1);
   }
-  const levels=new Map(),queue=graph.nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id);
+  const levels=new Map<string, number>(),queue=graph.nodes.filter(n=>indegree.get(n.id)===0).map(n=>n.id);
   for(const id of queue){levels.set(id,0);}
   for(let i=0;i<queue.length;i++){
     const id=queue[i];
-    for(const to of out.get(id)){
+    for(const to of out.get(id) ?? []){
       levels.set(to,Math.max(levels.get(to)??0,(levels.get(id)??0)+1));
-      indegree.set(to,indegree.get(to)-1);
+      indegree.set(to,(indegree.get(to) ?? 0)-1);
       if(indegree.get(to)===0){queue.push(to);}
     }
   }
   // Cycles are assigned stable levels without repeated graph traversal.
   for(const n of graph.nodes){if(!levels.has(n.id)){levels.set(n.id,0);}}
-  const rows=new Map();
-  for(const n of graph.nodes){const level=levels.get(n.id);if(!rows.has(level)){rows.set(level,[]);}rows.get(level).push(n);}
+  const rows=new Map<number, DiagramNode[]>();
+  for(const n of graph.nodes){const level=levels.get(n.id) ?? 0;if(!rows.has(level)){rows.set(level,[]);}rows.get(level)!.push(n);}
   const horizontal=["LR","RL"].includes(graph.direction),reverse=["BT","RL"].includes(graph.direction);
   const ordered=[...rows.entries()].sort((a,b)=>reverse?b[0]-a[0]:a[0]-b[0]);
   const layers=ordered.map(([,nodes])=>{
@@ -119,7 +141,7 @@ export function autoLayout(graph){
  * @param [in] limit Absolute coordinate limit.
  * @return Position of the new node.
  */
-export function nextNodePosition(dims,obstacles,origin,center,direction,limit){
+export function nextNodePosition(dims: Dimensions, obstacles: Rectangle[], origin: Rectangle | null, center: Point, direction: string, limit: number){
   const GAP=NODE_GAP,CLEARANCE=20;
   const horizontal=["LR","RL"].includes(direction),reverse=["RL","BT"].includes(direction);
   const sign=reverse?-1:1;
@@ -133,7 +155,7 @@ export function nextNodePosition(dims,obstacles,origin,center,direction,limit){
     }
   }
   x=Math.max(-limit,Math.min(limit,x));y=Math.max(-limit,Math.min(limit,y));
-  const free=(px,py)=>Math.abs(px)<=limit&&Math.abs(py)<=limit&&!obstacles.some(r=>px<r.x+r.w+CLEARANCE&&px+dims.w+CLEARANCE>r.x&&py<r.y+r.h+CLEARANCE&&py+dims.h+CLEARANCE>r.y);
+  const free=(px: number,py: number)=>Math.abs(px)<=limit&&Math.abs(py)<=limit&&!obstacles.some(r=>px<r.x+r.w+CLEARANCE&&px+dims.w+CLEARANCE>r.x&&py<r.y+r.h+CLEARANCE&&py+dims.h+CLEARANCE>r.y);
   if(origin){
     const step=snap((horizontal?dims.h:dims.w)+GAP);
     for(let offset=0;offset<=2*limit;offset+=step){
@@ -154,10 +176,10 @@ export function nextNodePosition(dims,obstacles,origin,center,direction,limit){
  * @param [in] r Node rectangle.
  * @return Map of stable port names and positions.
  */
-export function ports(r){
+export function ports(r: Rectangle){
   const {x,y,w,h}=r,cx=x+w/2,cy=y+h/2,k=r.node?.kind;
   const polygon=k==="decision"?[[cx,y],[x+w,cy],[cx,y+h],[x,cy]]:k==="io"?[[x+20,y],[x+w,y],[x+w-20,y+h],[x,y+h]]:null;
-  const p={};
+  const p: Record<string, Point> = {};
   if(polygon){
     for(let i=0;i<4;i++){
       const a=polygon[i],b=polygon[(i+1)%4];
@@ -166,7 +188,7 @@ export function ports(r){
     }
     return p;
   }
-  for(const [id,dx,dy] of [["nw",-1,-1],["n",0,-1],["ne",1,-1],["e",1,0],["se",1,1],["s",0,1],["sw",-1,1],["w",-1,0]]){
+  for(const [id,dx,dy] of ([["nw",-1,-1],["n",0,-1],["ne",1,-1],["e",1,0],["se",1,1],["s",0,1],["sw",-1,1],["w",-1,0]] as const)){
     let px=cx+dx*w/2,py=cy+dy*h/2;
     if(k==="start"||k==="end"){
       const d=Math.hypot(dx,dy);px=cx+15*dx/d;py=cy+15*dy/d;
@@ -182,7 +204,7 @@ export function ports(r){
  * @param [in] target Target point.
  * @return Port name.
  */
-export function nearestPort(r,target){
+export function nearestPort(r: Rectangle, target: Point){
   return Object.entries(ports(r)).reduce((best,[id,p])=>Math.hypot(p.x-target.x,p.y-target.y)<best.d?{id,d:Math.hypot(p.x-target.x,p.y-target.y)}:best,{id:"",d:Infinity}).id;
 }
 /** @brief Extend a fixed endpoint outside its outline along the dominant outward axis.
@@ -190,7 +212,7 @@ export function nearestPort(r,target){
  * @param [in] p Port location.
  * @return Escape point.
  */
-function escapePort(r,p){
+function escapePort(r: Rectangle,p: Point){
   const dx=(p.x-r.x-r.w/2)/r.w,dy=(p.y-r.y-r.h/2)/r.h;
   return Math.abs(dx)>=Math.abs(dy)?{x:dx>=0?r.x+r.w+PORT_CLEARANCE:r.x-PORT_CLEARANCE,y:p.y}:{x:p.x,y:dy>=0?r.y+r.h+PORT_CLEARANCE:r.y-PORT_CLEARANCE};
 }
@@ -199,7 +221,7 @@ function escapePort(r,p){
  * @param [in] r Node rectangle.
  * @return Port positions in north, east, south, west order.
  */
-function sidePorts(r){
+function sidePorts(r: Rectangle){
   const p=ports(r);
   const ids=r.node?.kind==="decision"?["v0","v1","v2","v3"]:r.node?.kind==="io"?["m0","m1","m2","m3"]:["n","e","s","w"];
   return ids.map(id=>p[id]);
@@ -208,8 +230,8 @@ function sidePorts(r){
  * @param [in] points Polyline.
  * @return Simplified polyline.
  */
-function simplify(points){
-  const result=[];
+function simplify(points: Point[]){
+  const result: Point[]=[];
   for(const p of points){
     const b=result.at(-1),a=result.at(-2);
     if(b&&b.x===p.x&&b.y===p.y)continue;
@@ -229,7 +251,7 @@ function simplify(points){
  * @param [in] orthogonal Whether to maintain horizontal and vertical legs.
  * @return Updated complete polyline.
  */
-export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
+export function moveRouteHandle(path: Point[], index: number, segment: boolean, dx: number, dy: number, orthogonal=true){
   dx=snap(dx);dy=snap(dy);
   if(!dx&&!dy)return path;
   const last=path.length-1;
@@ -241,9 +263,9 @@ export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
     result.splice(segment?index+1:index,segment?0:1,moved);
     return result;
   }
-  const same=(a,b)=>a.x===b.x&&a.y===b.y;
-  const axis=(a,b)=>a.x===b.x?"x":"y";
-  const shift=(p,key,value)=>({...p,[key]:p[key]+value});
+  const same=(a: Point,b: Point)=>a.x===b.x&&a.y===b.y;
+  const axis=(a: Point,b: Point)=>a.x===b.x?"x":"y";
+  const shift=(p: Point,key: keyof Point,value: number)=>({...p,[key]:p[key]+value});
   const lo=segment?index:index-1,hi=index+1;
   const a=path[lo],b=path[hi];
   let moved;
@@ -264,16 +286,16 @@ export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
     const stub=shift(a,key,step);
     prefix.push(a,stub);
     moved[0]={...moved[0],[key]:stub[key]};
-  }else if(prefix.length&&prefix.at(-1).x!==moved[0].x&&prefix.at(-1).y!==moved[0].y){
+  }else if(prefix.length&&prefix.at(-1)!.x!==moved[0].x&&prefix.at(-1)!.y!==moved[0].y){
     prefix.push(a);
   }
-  if(hi===last&&!same(b,moved.at(-1))){
+  if(hi===last&&!same(b,moved.at(-1)!)){
     const neighbor=path[last-1],key=axis(b,neighbor)==="x"?"y":"x";
     const step=Math.sign(neighbor[key]-b[key])*Math.min(20,Math.abs(neighbor[key]-b[key])/3);
     const stub=shift(b,key,step);
     suffix.unshift(stub,b);
-    moved[moved.length-1]={...moved.at(-1),[key]:stub[key]};
-  }else if(suffix.length&&suffix[0].x!==moved.at(-1).x&&suffix[0].y!==moved.at(-1).y){
+    moved[moved.length-1]={...moved.at(-1)!,[key]:stub[key]};
+  }else if(suffix.length&&suffix[0].x!==moved.at(-1)!.x&&suffix[0].y!==moved.at(-1)!.y){
     suffix.unshift(b);
   }
   return simplify([...prefix,...moved,...suffix]);
@@ -282,7 +304,7 @@ export function moveRouteHandle(path,index,segment,dx,dy,orthogonal=true){
  * @param [in] points Polyline.
  * @return Segment bounds with orientation.
  */
-function segments(points){
+function segments(points: Point[]): Segment[]{
   return points.slice(1).map((b,i)=>{
     const a=points[i];
     return {left:Math.min(a.x,b.x),right:Math.max(a.x,b.x),top:Math.min(a.y,b.y),bottom:Math.max(a.y,b.y),vertical:a.x===b.x,horizontal:a.y===b.y};
@@ -295,7 +317,7 @@ function segments(points){
  * @retval true Segment penetrates the rectangle.
  * @retval false No penetration.
  */
-function penetrates(s,r,pad=0){
+function penetrates(s: Segment,r: Rectangle,pad=0){
   return s.right>r.x-pad&&s.left<r.x+r.w+pad&&s.bottom>r.y-pad&&s.top<r.y+r.h+pad;
 }
 /** @brief Score crossings and close parallel runs against earlier connectors.
@@ -303,7 +325,7 @@ function penetrates(s,r,pad=0){
  * @param [in] previous Earlier orthogonal segments.
  * @return Counts of parallel conflicts and crossings.
  */
-function conflicts(s,previous){
+function conflicts(s: Segment, previous: Segment[]){
   let parallel=0,crossings=0;
   for(const p of previous){
     if(s.vertical&&p.vertical){
@@ -332,7 +354,7 @@ function conflicts(s,previous){
  * @retval true Candidate is preferred.
  * @retval false Candidate is not preferred.
  */
-function cheaper(a,b){
+function cheaper(a: number[], b: number[] | null | undefined){
   if(!b)return true;
   for(let i=0;i<a.length;i++){
     if(a[i]!==b[i])return a[i]<b[i];
@@ -346,7 +368,7 @@ function cheaper(a,b){
  * @param [in] b Last escape point.
  * @return Bounded, deterministic candidate coordinates.
  */
-function lanes(rects,axis,a,b){
+function lanes(rects: Rectangle[],axis: keyof Point,a: Point,b: Point){
   const dim=axis==="x"?"w":"h",center=(a[axis]+b[axis])/2;
   const values=rects.flatMap(r=>[r[axis]-PORT_CLEARANCE,r[axis]+r[dim]+PORT_CLEARANCE]);
   const outer=[Math.min(...values),Math.max(...values)];
@@ -357,7 +379,7 @@ function lanes(rects,axis,a,b){
  * @param [in,out] previous Orthogonal segments in drawing order.
  * @param [in] points Final path after any shared trunk adjustment.
  */
-export function recordSegments(previous,points){
+export function recordSegments(previous: Segment[], points: Point[]){
   for(const line of segments(points)){
     if(line.vertical||line.horizontal){
       previous.push(line);
@@ -376,14 +398,14 @@ export function recordSegments(previous,points){
  * @return Array of points.
  * @note Automatic routing is a bounded heuristic. Explicit bends and straight lines take precedence.
  */
-export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],previous=null){
+export function route(a: Rectangle, b: Rectangle, sequence: boolean, index: number, geometry: RouteGeometry = {}, obstacles: Rectangle[] = [], priorPaths: Iterable<Point[]> = [], previous?: Segment[] | null): Point[]{
   const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
   if(sequence){
     const y=geometry.sequenceY??150+index*60;
     return ax===bx?[{x:ax,y},{x:ax+48,y},{x:ax+48,y:y+24},{x:ax,y:y+24}]:[{x:ax,y},{x:bx,y}];
   }
   const ap=ports(a),bp=ports(b);
-  const fixedStart=ap[geometry.fromPort],fixedEnd=bp[geometry.toPort];
+  const fixedStart=ap[geometry.fromPort ?? ""],fixedEnd=bp[geometry.toPort ?? ""];
   if(geometry.points?.length||(geometry.mode==="straight"&&a!==b)){
     const start=fixedStart??ap[nearestPort(a,{x:bx,y:by})],end=fixedEnd??bp[nearestPort(b,{x:ax,y:ay})];
     if(!geometry.points?.length)return [start,end];
@@ -409,7 +431,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
   const starts=fixedStart?[fixedStart]:sidePorts(a),ends=fixedEnd?[fixedEnd]:sidePorts(b);
   const pairs=starts.flatMap(start=>ends.map(end=>({start,end,first:escapePort(a,start),last:escapePort(b,end)})));
   pairs.sort((p,q)=>Math.abs(p.start.x-p.end.x)+Math.abs(p.start.y-p.end.y)-Math.abs(q.start.x-q.end.x)-Math.abs(q.start.y-q.end.y));
-  let best=null,bestCost=null;
+  const best: {points?: Point[]; cost?: number[]} = {};
   for(const {start,end,first,last} of pairs){
     if(a===b||(start.x!==end.x&&start.y!==end.y))continue;
     const dx=end.x-start.x,dy=end.y-start.y;
@@ -420,13 +442,13 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
     if(c.parallel||c.crossings)continue;
     return [start,end];
   }
-  const seen=new Map(),segmentCosts=new Map();
+  const seen = new Map<EndpointPair, Set<string>>(), segmentCosts = new Map<string, SegmentCost>();
   /**
    * @brief Reuse obstacle and connector scores for repeated candidate segments.
    * @param [in] s Segment bounds.
    * @return Segment cost (node hits, lazily computed line conflicts).
    */
-  function segmentCost(s){
+  function segmentCost(s: Segment){
     const key=s.left+","+s.top+","+s.right+","+s.bottom;
     let cost=segmentCosts.get(key);
     if(!cost){
@@ -443,7 +465,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
    * @param [in] pair Endpoint and escape-point pair.
    * @param [in] middle Intermediate points between escape points.
    */
-  function consider(pair,middle){
+  function consider(pair: EndpointPair,middle: Point[]){
     const {start,end,first,last}=pair,inner=simplify([first,...middle,last]);
     const key=inner.map(p=>p.x+","+p.y).join(";");
     let keys=seen.get(pair);
@@ -463,21 +485,21 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
         hits++;
       }
     }
-    if(bestCost&&hits>bestCost[0])return;
+    if(best.cost&&hits>best.cost[0])return;
     const costs=[];
     for(const s of lines){
       const cost=segmentCost(s);costs.push(cost);hits+=cost.hits;
-      if(bestCost&&hits>bestCost[0])return;
+      if(best.cost&&hits>best.cost[0])return;
     }
     let parallel=0,crossings=0,length=0;
     for(const [i,s] of lines.entries()){
-      const c=costs[i].conflict??(costs[i].conflict=conflicts(s,previous));parallel+=c.parallel;crossings+=c.crossings;
-      if(bestCost&&hits===bestCost[0]&&parallel+crossings>bestCost[1])return;
+      const c=costs[i].conflict??(costs[i].conflict=conflicts(s,previous!));parallel+=c.parallel;crossings+=c.crossings;
+      if(best.cost&&hits===best.cost[0]&&parallel+crossings>best.cost[1])return;
       length+=s.right-s.left+s.bottom-s.top;
     }
     const cost=[hits,parallel+crossings,parallel,lines.length-1,length];
-    if(cheaper(cost,bestCost)){
-      best=points;bestCost=cost;
+    if(cheaper(cost,best.cost)){
+      best.points=points;best.cost=cost;
     }
   }
   if(a===b&&fixedStart&&fixedEnd&&fixedStart.x===fixedEnd.x&&fixedStart.y===fixedEnd.y){
@@ -499,10 +521,10 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
     consider(pair,[{x:f.x,y:my},{x:l.x,y:my}]);
     consider(pair,[{x:f.x,y:l.y}]);
     consider(pair,[{x:l.x,y:f.y}]);
-    if(bestCost?.slice(0,4).every(n=>n===0))return best;
+    if(best.cost?.slice(0,4).every(n=>n===0))return best.points!;
   }
   // Search a bounded set of lanes only when basic orthogonal candidates conflict.
-  if(!bestCost||bestCost[0]||bestCost[1]){
+  if(!best.cost||best.cost[0]||best.cost[1]){
     for(const pair of pairs){
       const {first:f,last:l}=pair;
       const xs=lanes(all,"x",f,l),ys=lanes(all,"y",f,l);
@@ -512,7 +534,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
       for(const y of ys){
         consider(pair,[{x:f.x,y},{x:l.x,y}]);
       }
-      if(!bestCost||bestCost[0]||bestCost[1]){
+      if(!best.cost||best.cost[0]||best.cost[1]){
         for(const x of xs){
           for(const y of ys){
             consider(pair,[{x,y:f.y},{x,y},{x:l.x,y}]);
@@ -523,7 +545,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
     }
   }
   // A fixed self-loop with identical ports needs an out-and-back rectangular loop.
-  if(!best&&a===b){
+  if(!best.points&&a===b){
     const pair=pairs[0],f=pair.first,vertical=f.x===pair.start.x;
     const outward=vertical?Math.sign(f.y-pair.start.y):Math.sign(f.x-pair.start.x);
     const p=vertical?{x:f.x,y:f.y+outward*24}:{x:f.x+outward*24,y:f.y};
@@ -531,7 +553,7 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
     const r=vertical?{x:q.x,y:f.y}:{x:f.x,y:q.y};
     consider(pair,[p,q,r,f]);
   }
-  return best??[pairs[0].start,pairs[0].first,{x:pairs[0].first.x,y:pairs[0].last.y},pairs[0].last,pairs[0].end];
+  return best.points??[pairs[0].start,pairs[0].first,{x:pairs[0].first.x,y:pairs[0].last.y},pairs[0].last,pairs[0].end];
 }
 /** @brief Join a compatible incoming route at a right-angle junction.
  * @param [in] a Source rectangle.
@@ -543,9 +565,9 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],
  * @param [in] baseline Independent route.
  * @return Joined path or null.
  */
-export function shareRoute(a,b,geometry,obstacles,trunk,independent,baseline){
+export function shareRoute(a: Rectangle,b: Rectangle,geometry: RouteGeometry,obstacles: Rectangle[],trunk: Point[],independent: Iterable<Point[]>,baseline: Point[]){
   if(a===b||geometry.mode==="straight"||geometry.points?.length||trunk.length<2)return null;
-  const end=trunk.at(-1),before=trunk.at(-2);
+  const end=trunk.at(-1)!,before=trunk.at(-2)!;
   if(Math.abs(end.x-before.x)+Math.abs(end.y-before.y)<32||(end.x!==before.x&&end.y!==before.y))return null;
   const target=geometry.toPort&&ports(b)[geometry.toPort];
   if(target&&(target.x!==end.x||target.y!==end.y))return null;
@@ -561,7 +583,7 @@ export function shareRoute(a,b,geometry,obstacles,trunk,independent,baseline){
       if(!lines.length||segments(middle).some(s=>penetrates(s,a)||penetrates(s,b)))continue;
       if(lines.some(s=>others.some(r=>penetrates(s,r,EDGE_SPACING))))continue;
       if(lines.some(s=>conflicts(s,trunkLines).parallel||conflicts(s,trunkLines).crossings))continue;
-      if(lines.at(-1).vertical===(end.x===before.x))continue;
+      if(lines.at(-1)!.vertical===(end.x===before.x))continue;
       if(lines.some(s=>conflicts(s,existing).parallel||conflicts(s,existing).crossings))continue;
       const points=simplify([...prefix,end]),full=segments(points);
       const length=full.reduce((sum,s)=>sum+s.right-s.left+s.bottom-s.top,0);
@@ -578,7 +600,7 @@ export function shareRoute(a,b,geometry,obstacles,trunk,independent,baseline){
  * @param [in] points Polyline.
  * @return Midpoint.
  */
-export function midpoint(points){
+export function midpoint(points: Point[]){
   const lengths=points.slice(1).map((p,i)=>Math.hypot(p.x-points[i].x,p.y-points[i].y));
   let d=lengths.reduce((sum,n)=>sum+n,0)/2;
   for(let i=0;i<lengths.length;i++){
