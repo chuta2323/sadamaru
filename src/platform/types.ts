@@ -8,6 +8,7 @@ export interface EditorHost {
   update(snapshot: string): void;
   readFile?(file: File): Promise<string>;
   exportFile(name: string, mimeType: string, text: string): void;
+  recoveryOriginal?(): string | undefined;
   save?(): void;
   history?(direction: 'undo' | 'redo'): void;
   dispose(): void;

@@ -1,4 +1,5 @@
 /** @file @brief Browser recovery isolated by deployment path and writer ownership. */
+import {readProject} from '../domain/project.ts';
 import type {EditorHost} from './types.ts';
 
 const LEGACY_KEY = 'modelium.next.v1';
@@ -10,6 +11,7 @@ export function browserHost(): EditorHost {
   const events = new AbortController();
   let baseline: string | null = null;
   let snapshot: string | undefined;
+  let recoveryOriginal: string | undefined;
   let writable = !navigator.locks;
   let blocked = false;
   let declinedRecovery = false;
@@ -58,6 +60,23 @@ export function browserHost(): EditorHost {
     }
   }
 
+  /** @brief Retain a recovery record if validation drops any saved data.
+   * @param [in] raw Original browser record.
+   */
+  function loadRecovery(raw: string) {
+    recoveryOriginal = raw;
+    const value = JSON.parse(raw);
+    const safe = readProject(value);
+    for (const field of ['positions', 'labels', 'routes', 'transitionNotes'] as const) {
+      if (value[field] !== undefined && !containsSavedFields(value[field], safe[field] ?? [])) {
+        blocked = true;
+      }
+    }
+    callbacks.load(raw);
+    if (!blocked) recoveryOriginal = undefined;
+    else callbacks.status('復元した図面に欠落があります。元の自動保存データを保護しています。', true);
+  }
+
   return {
     mode: 'browser',
     /** @brief Decode a supported local file without replacing invalid bytes.
@@ -86,13 +105,13 @@ export function browserHost(): EditorHost {
       try {
         baseline = localStorage.getItem(key);
         if (baseline !== null) {
-          target.load(baseline);
+          loadRecovery(baseline);
         } else {
           const previous = localStorage.getItem(LEGACY_KEY);
           if (previous !== null) {
             const originalPath = location.hostname === 'chuta2323.github.io' ? '/sadamaru/' : '/';
             if (path === originalPath || window.confirm('旧版の保存図面を、この配信先に復元しますか？')) {
-              target.load(previous);
+              loadRecovery(previous);
             } else {
               declinedRecovery = true;
             }
@@ -100,7 +119,7 @@ export function browserHost(): EditorHost {
         }
       } catch {
         blocked = true;
-        target.status('以前の自動保存を保護しています。JSONで保存してください。', true);
+        target.status('以前の自動保存を保護しています。', true);
       }
       window.addEventListener('storage', event => {
         if (event.storageArea === localStorage && (event.key === null || event.key === key) && localStorage.getItem(key) !== baseline) {
@@ -114,6 +133,7 @@ export function browserHost(): EditorHost {
       }, {signal: events.signal});
       acquireLock();
     },
+    recoveryOriginal: () => recoveryOriginal,
     update(text) {
       if (declinedRecovery) {
         initialSnapshot ??= text;
@@ -128,4 +148,18 @@ export function browserHost(): EditorHost {
       release();
     },
   };
+}
+
+/** @brief Verify that normalization retained all fields supplied by the saved document.
+ * @param [in] original Value in the original record.
+ * @param [in] restored Value available in the editor.
+ * @retval true All supplied values are still present.
+ * @retval false A supplied value was modified or dropped.
+ */
+function containsSavedFields(original: unknown, restored: unknown): boolean {
+  if (original === restored) return true;
+  if (!original || !restored || typeof original !== 'object' || typeof restored !== 'object') return false;
+  if (Array.isArray(original) !== Array.isArray(restored)) return false;
+  return Object.entries(original).every(([key, value]) =>
+    Object.hasOwn(restored, key) && containsSavedFields(value, (restored as Record<string, unknown>)[key]));
 }

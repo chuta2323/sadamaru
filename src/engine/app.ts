@@ -66,10 +66,8 @@ interface Controls {
   duplicate: HTMLButtonElement;
   edgeMenu: HTMLButtonElement;
   exportMenu: HTMLButtonElement;
-  file: HTMLInputElement;
   fit: HTMLButtonElement;
   helpDialog: HTMLDialogElement;
-  hostSave: HTMLButtonElement;
   inlineText: HTMLTextAreaElement;
   messageTarget: HTMLSelectElement;
   minus: HTMLButtonElement;
@@ -573,7 +571,6 @@ function newDrawing(type: DiagramType){
   lastFlowKind=null;
   const before=snapshot();state={source:TYPES[type][1]+"\n",positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)};view={x:0,y:0,scale:1};lastValidGraph=null;sourceText=state.source;selection=null;remember(before);rebuild();
 }
-$("new").addEventListener("click", ()=>{flush();if(confirm("新しい図面を作成しますか？")){newDrawing(detectType(state.source)??"flow");}}, {signal: bindings.signal});
 /** @brief Add a supported shape at a world coordinate or the viewport center.
  * @param [in] kind Node type.
  * @param [in] location Optional world coordinate.
@@ -1445,17 +1442,51 @@ canvas.addEventListener("dblclick",e=>{
   const n=(e.target as Element | null)?.closest<SVGElement>("[data-node]")?.dataset.node,k=(e.target as Element | null)?.closest<SVGElement>("[data-edge]")?.dataset.edge;
   if(n||k){startInline(n?"node":"edge",(n??k)!,!!(e.target as Element | null)?.closest<SVGElement>("[data-class-members]"));}
 }, {signal: bindings.signal});
-$("open").addEventListener("click", ()=>$("file").click(), {signal: bindings.signal});
-$("file").addEventListener("change", async e=>{
-  const input=$("file"),file=input.files?.[0];input.value="";if(!file||!host.readFile)return;
-  try{
-    const value=await host.readFile(file),next=file.name.toLowerCase().endsWith(".json")?project(JSON.parse(value)):project({version:3,source:value});
-    flush();if(!confirm("現在の図面を置き換えますか？"))return;
-    const before=snapshot();state=next;lastValidGraph=null;sourceText=next.source;selection=null;remember(before);rebuild();if(!graph){setMode("mermaid");}
-  }catch(error){status("status",errorText(error),true);}
-}, {signal: bindings.signal});
-$("hostSave").addEventListener("click", ()=>{finishInline(true);flush();host.save?.();}, {signal: bindings.signal});
-$("save").addEventListener("click", ()=>{finishInline(true);flush();host.exportFile("sadamaru.json","application/json",JSON.stringify(JSON.parse(snapshot()),null,2));}, {signal: bindings.signal});
+/** @brief Create a blank diagram after confirming replacement. */
+function newDocument() {
+  flush();
+  if (confirm("新しい図面を作成しますか？")) {
+    newDrawing(detectType(state.source) ?? "flow");
+  }
+}
+
+/** @brief Read and validate a file before replacing the current diagram.
+ * @param [in] file Selected JSON or Mermaid source.
+ */
+async function openDocument(file: File) {
+  if (!host.readFile) return;
+  try {
+    const value = await host.readFile(file);
+    const next = file.name.toLowerCase().endsWith(".json") ? project(JSON.parse(value)) : project({version: 3, source: value});
+    flush();
+    if (!confirm("現在の図面を置き換えますか？")) return;
+    const before = snapshot();
+    state = next;
+    lastValidGraph = null;
+    sourceText = next.source;
+    selection = null;
+    remember(before);
+    rebuild();
+    if (!graph) setMode("mermaid");
+  } catch (error) {
+    status("status", errorText(error), true);
+  }
+}
+
+/** @brief Apply pending edits before requesting the host's standard save. */
+function saveDocument() {
+  finishInline(true);
+  flush();
+  host.save?.();
+}
+
+/** @brief Download the complete diagram including positions and transition notes. */
+function exportJson() {
+  finishInline(true);
+  flush();
+  host.exportFile("sadamaru.json", "application/json", JSON.stringify(JSON.parse(snapshot()), null, 2));
+}
+
 $("tableCsv").addEventListener("click", ()=>{
   flush();if(graph?.type!=="state")return;
   host.exportFile("state-transitions.csv","text/csv;charset=utf-8",transitionCsv(transitionTable(graph),activeTransitionNotes()));
@@ -1474,7 +1505,7 @@ document.addEventListener("keydown",e=>{
   if (!(e.target instanceof Node) || (e.target !== document.body && !root.contains(e.target))) return;
   if(e.isComposing||e.keyCode===229||drag&&e.key!=="Escape")return;
   if(hosted&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&!(e.target as Element | null)?.closest<SVGElement>("dialog")){
-    e.preventDefault();$("hostSave").click();return;
+    e.preventDefault();saveDocument();return;
   }
   if((e.target as Element | null)?.closest<SVGElement>("input,textarea,select,dialog"))return;
   if(e.key==="Escape"&&closeMenus()){e.preventDefault();return;}
@@ -1498,7 +1529,7 @@ document.addEventListener("keydown",e=>{
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicate();}
   if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();$("pngCopy").click();}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();$(hosted?"hostSave":"save").click();}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if (hosted) {saveDocument();} else {exportJson();}}
   if(e.key==="Escape"){lastTap=null;if(drag){const d=drag;drag=null;if(d.kind==="pan"){view=d.view;}else if(d.before){state=project(JSON.parse(d.before));rebuild();}if(canvas.hasPointerCapture(d.pointer)){canvas.releasePointerCapture(d.pointer);}}selection=null;render();controls();}
 },{signal:bindings.signal});
 /** @brief Index active annotations by their stable state/event identity.
@@ -1604,9 +1635,6 @@ function loadProject(text: string){
     if(!graph){setMode("mermaid");}
   }finally{loadingProject=false;}
 }
-$("hostSave").hidden=!hosted;
-$("new").hidden=hosted;
-$("open").hidden=hosted;
 if(sourceOnly){
   status("status","Mermaidファイルには配置・経路・補足を保存できません。必要な場合はJSONを書き出してください。");
 }
@@ -1616,6 +1644,14 @@ host.start({
   status:(message,error=false)=>status("status",message,error),
   conflict:()=>{$("saveWarning").hidden=false;}
 });
+const recoveryOriginal = host.recoveryOriginal?.();
+if (recoveryOriginal !== undefined) {
+  const button = $("saveRecoveryOriginal");
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    host.exportFile("sadamaru-recovery.json", "application/json", recoveryOriginal);
+  }, {signal: bindings.signal});
+}
 rebuild();
 
 /** @brief Track the visual viewport while mobile software keyboards are visible. */
@@ -1640,6 +1676,10 @@ window.addEventListener("pagehide",()=>{
 return {
   selectMode: setMode,
   changeSource,
+  newDocument,
+  openDocument,
+  saveDocument,
+  exportJson,
   undo: () => restore(undo, redo),
   redo: () => restore(redo, undo),
   dispose() {

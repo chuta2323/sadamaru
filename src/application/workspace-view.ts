@@ -17,6 +17,10 @@ export interface WorkspaceView {
 export interface WorkspaceCommands {
   selectMode(mode: WorkspaceMode): void;
   changeSource(value: string): void;
+  newDocument(): void;
+  openDocument(file: File): Promise<void>;
+  saveDocument(): void;
+  exportJson(): void;
   undo(): void;
   redo(): void;
   dispose(): void;

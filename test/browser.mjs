@@ -62,6 +62,30 @@ try {
       await recovery.close();
     }
     console.log('PASS legacy recovery consent for another deployment path');
+    for (const fields of [
+      {positions: {A: {x: 'bad', y: 80}}},
+      {labels: {e0: {x: 3}}},
+      {routes: {e0: {mode: 'straight', points: [{x: 'bad', y: 0}]}}},
+      null,
+    ]) {
+      const context = await browser.newContext();
+      const before = fields === null ? '{broken' : JSON.stringify({version: 3, source: 'flowchart TD\n A --> B', ...fields});
+      try {
+        const page = await context.newPage();
+        await page.addInitScript(raw => localStorage.setItem('sadamaru:editor:/one/', raw), before);
+        await page.goto(URL_BASE + '/one/');
+        const recovery = page.getByRole('button', {name: '元の復元データを書き出す'});
+        await recovery.waitFor();
+        const download = page.waitForEvent('download');
+        await recovery.click();
+        assert.equal(await readFile(await (await download).path(), 'utf8'), before);
+        assert.equal(await page.evaluate(() => localStorage.getItem('sadamaru:editor:/one/')), before);
+      } finally {
+        await context.close();
+      }
+    }
+    console.log('PASS recovery preserves original positions, labels, routes and malformed JSON');
+
 
     // Simulate two updates. One cache contains the expected renderer, the other is stale.
     await page.goto(URL_BASE + '/manifest.webmanifest');

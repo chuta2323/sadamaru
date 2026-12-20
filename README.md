@@ -10,4 +10,6 @@
 
 初回のオンライン読み込みが済むとオフラインでも利用できます。VS CodeではVSIXをインストールし、JSON・Markdown・Mermaidファイルを「エディターを再度開く」から sadamaru. で開きます。Markdownは閉じたMermaidコードブロックが1つのファイルに対応します。保存とUndo/RedoはVS Codeの標準操作です。
 
+座標・経路・状態遷移表の補足を保持するにはJSONを使います。復元時に欠落があれば、画面から元の保存データを書き出せます。
+
 自分のサーバーではReleaseのPWA ZIPをHTTPSで静的配信できます。[IISの設定と開発手順](CONTRIBUTING.md)

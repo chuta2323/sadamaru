@@ -28,7 +28,7 @@ function App() {
       editor.dispose();
     };
   }, []);
-  return <div ref={shell} className="app-shell"><Header/>
+  return <div ref={shell} className="app-shell"><Header hosted={HOSTED} commands={commands}/>
     <Workspace view={view} canvasRef={canvas}
       selectMode={mode => commands.current?.selectMode(mode)} changeSource={source => commands.current?.changeSource(source)}
       undo={() => commands.current?.undo()} redo={() => commands.current?.redo()}/>
