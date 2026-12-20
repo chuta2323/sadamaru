@@ -2,8 +2,58 @@
 'use strict';
 const assert = require('node:assert/strict');
 const vscode = require('vscode');
+const {chromium} = require('playwright');
+const {setTimeout: delay} = require('node:timers/promises');
 const {replaceProject} = require('../extension/extension.cjs');
 const {fileFormat, readProject} = require('../extension/document.cjs');
+
+/** @brief Wait for a condition inside the isolated test process. */
+async function waitFor(check, message, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await delay(100);
+  }
+  throw Error(message);
+}
+
+/** @brief Verify real clicks, preview and save through the installed Webview bridge. */
+async function verifyWebview(folder) {
+  const uri = vscode.Uri.joinPath(folder, 'actual-webview.json');
+  const before = {version:3, source:'flowchart TD\n A[BeforeWebview]', positions:{}, labels:{}, routes:{}};
+  await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(before)));
+  const browser = await chromium.connectOverCDP('http://127.0.0.1:' + process.env.SADAMARU_TEST_DEBUG_PORT);
+  try {
+    await vscode.commands.executeCommand('vscode.openWith', uri, 'sadamaru.editor');
+    const frame = await waitFor(async () => {
+      for (const context of browser.contexts()) {
+        for (const page of context.pages()) {
+          for (const candidate of page.frames()) {
+            if (await candidate.locator('#canvas').getByText('BeforeWebview', {exact:true}).isVisible().catch(() => false)) return candidate;
+          }
+        }
+      }
+    }, 'VS CodeのWebviewに図面が表示されません。');
+    await frame.locator('#mermaidMode').click({timeout:10000});
+    await frame.locator('#source').fill('flowchart TD\n A[AfterWebview]');
+    await frame.locator('#hostSave').click({timeout:10000});
+    await waitFor(async () => {
+      const content = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
+      return JSON.parse(content).source.includes('AfterWebview');
+    }, 'Webviewの保存がファイルに反映されません。');
+    const preview = frame.frameLocator('#official');
+    await preview.locator('svg').getByText('AfterWebview', {exact:true}).waitFor({timeout:20000});
+    await frame.locator('#undo').click({timeout:10000});
+    await waitFor(async () => (await frame.locator('#source').inputValue()).includes('BeforeWebview'), 'WebviewのUndoが反映されません。');
+    await frame.locator('#redo').click({timeout:10000});
+    await waitFor(async () => (await frame.locator('#source').inputValue()).includes('AfterWebview'), 'WebviewのRedoが反映されません。');
+    console.log('PASS actual VS Code Webview diagram, Mermaid preview, save, undo and redo');
+  } finally {
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
+    await browser.close();
+  }
+}
 
 /** @brief Exercise the adapter against actual files and the standard history actions. */
 async function run() {
@@ -35,8 +85,9 @@ async function run() {
     assert.equal(document.getText(), after);
     await vscode.commands.executeCommand('workbench.action.files.save');
     assert.equal(Buffer.from(await vscode.workspace.fs.readFile(uri)).toString(), after);
-    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    await vscode.commands.executeCommand('workbench.action.revertAndCloseActiveEditor');
     console.log('PASS VS Code ' + name + ' edit/undo/redo/save');
   }
+  await verifyWebview(folder);
 }
 module.exports = {run};

@@ -24,3 +24,13 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run test:browser
       - run: xvfb-run -a npm run test:vscode
+      - name: Package test builds
+        run: |
+          node scripts/package-vscode.mjs
+          cd dist
+          zip -q -r ../.pack/sadamaru-phase4-pwa.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sadamaru-phase4
+          path: editor/.pack/*
+          if-no-files-found: error

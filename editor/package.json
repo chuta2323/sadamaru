@@ -8,7 +8,8 @@
     "build": "node scripts/assets.mjs && tsc --noEmit && vite build",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",
-    "test:vscode": "node test/vscode-run.mjs"
+    "test:vscode": "node test/vscode-run.mjs",
+    "package:vscode": "npm run build && node scripts/package-vscode.mjs"
   },
   "dependencies": {
     "react": "19.2.3",
@@ -54,5 +55,9 @@
         "priority": "option"
       }
     ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chuta2323/sadamaru.git"
   }
 }

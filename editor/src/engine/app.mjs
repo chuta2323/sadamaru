@@ -1589,7 +1589,7 @@ canvas.addEventListener("pointerup",e=>{
   }else if(d.kind==="pan"){lastTap=null;viewport();controls();}
   else if(d.moved){
     lastTap=null;render();
-    if(d.kind!=="edge"){remember(d.before);persist();}
+    if(d.kind!=="edge"&&(!sourceOnly||!["node","resize","label","bend"].includes(d.kind))){remember(d.before);persist();}
     controls();
   }else if(["node","edge","label","bend","reconnect"].includes(d.kind)){
     const now=performance.now(),kind=d.kind==="node"?"node":"edge",members=kind==="node"&&!!d.members;
@@ -1644,7 +1644,11 @@ $("pngCopy").onclick=async()=>{
 };
 document.addEventListener("keydown",e=>{
   if(e.target!==document.body&&!root.contains(e.target))return;
-  if(e.isComposing||e.keyCode===229||e.target.closest("input,textarea,select,dialog")||drag&&e.key!=="Escape")return;
+  if(e.isComposing||e.keyCode===229||drag&&e.key!=="Escape")return;
+  if(hosted&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&!e.target.closest("dialog")){
+    e.preventDefault();$("hostSave").click();return;
+  }
+  if(e.target.closest("input,textarea,select,dialog"))return;
   if(e.key==="Escape"&&closeMenus()){e.preventDefault();return;}
   if(mode==="diagram"&&graph&&(selection||graph.nodes.length===0)&&e.key==="Tab"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat&&(e.target===canvas||e.target===document.body)){
     e.preventDefault();
@@ -1802,7 +1806,7 @@ $("closeHelp").onclick=()=>$("helpDialog").close();
 /** @brief Apply an authoritative project without echoing it back to the host. */
 function loadProject(text){
   const next=project(JSON.parse(text));
-  if(hosted&&acknowledged&&(source.value!==state.source||inline)){
+  if(hosted&&acknowledged&&(source.value!==state.source||inline||drag?.moved)){
     throw Error("まだ確定していない入力があります。");
   }
   loadingProject=true;
@@ -1815,6 +1819,9 @@ function loadProject(text){
     source.value=state.source;
     source.disabled=false;
     selection=null;
+    if(drag&&canvas.hasPointerCapture(drag.pointer)){
+      const {pointer}=drag;drag=null;canvas.releasePointerCapture(pointer);
+    }else{drag=null;}
     rebuild();
     if(!graph){setMode("mermaid");}
   }finally{loadingProject=false;}

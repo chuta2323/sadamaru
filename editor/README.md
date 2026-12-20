@@ -22,3 +22,5 @@ PWAとVS CodeがReactのヘッダー・ワークスペース・フッターを�
 | VS Code保存とUndo/Redo | `src/platform/vscode.ts` → `extension/extension.cjs` |
 
 PWAは配信パス別の自動保存領域を使用し、初回は現行版の自動保存から読み取ります。元の保存領域はそのままです。VS Codeの履歴はTextDocumentが管理します。ファイルが競合した場合は編集中の図面をJSONとして取り出せます。
+
+`npm run package:vscode` はインストール用の `.pack/sadamaru-phase4.vsix` を生成します。Phase 4のCIはこのVSIXと、PagesやIISの配下に置ける同じ静的ビルドのZIPをテスト用成果物として添付します。

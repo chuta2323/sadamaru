@@ -84,10 +84,12 @@ try {
     await webview.locator('#canvas').getByText('既存の図面', {exact:true}).waitFor();
     await webview.locator('#mermaidMode').click();
     await webview.locator('#source').fill('flowchart TD\n A[修正した図面]');
+    await webview.locator('#source').press('Control+s');
     await webview.frameLocator('#official').locator('svg').getByText('修正した図面', {exact:true}).waitFor();
-    await webview.locator('#hostSave').click();
     await webview.waitForFunction(() => window.hostRequests.some(message => message.kind === 'save'));
-    const edits = await webview.evaluate(() => window.hostRequests.filter(message => message.kind === 'edit'));
+    const requests = await webview.evaluate(() => window.hostRequests);
+    assert.deepEqual(requests.map(message => message.kind), ['ready', 'edit', 'save']);
+    const edits = requests.filter(message => message.kind === 'edit');
     assert.equal(edits.length, 1);
     assert.equal(edits[0].version, 1);
     assert.deepEqual(JSON.parse(edits[0].text).extra, {keep:true});
