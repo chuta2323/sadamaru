@@ -1,5 +1,6 @@
 /** @file offline-editor.test.mjs @brief Verify independent workspaces, offline official rendering and data preservation. */
 import assert from "node:assert/strict";
+import manifest from "../package.json" with {type: "json"};
 import {chromium} from "playwright";
 import {size,route,autoLayout,shareRoute,flowLines} from "../src/domain/layout.ts";
 
@@ -46,7 +47,7 @@ try{
   assert.equal(await page.locator("#canvas").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(255, 255, 255)");
   assert.equal(await page.locator("header .logo-dot").last().evaluate(el=>getComputedStyle(el).color),"rgb(255, 155, 74)");
   assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"),"#10151e");
-  assert.match(await page.locator("footer").textContent(),/Ver\.5\.0\.0/);
+  assert.equal((await page.locator("footer").textContent()).match(/Ver\.([0-9.]+)/)?.[1], manifest.version);
   assert.doesNotMatch(await page.locator("footer").textContent(),/外部送信なし/);
   await page.locator("#canvas").getByText("SavedBeforeRename",{exact:true}).waitFor();
   await page.evaluate(()=>navigator.serviceWorker.ready);
