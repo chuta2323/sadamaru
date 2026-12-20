@@ -1,0 +1,9 @@
+node_modules/
+dist/
+playwright-report/
+test-results/
+.vscode-test/
+/public/icons/
+/public/vendor/
+/public/.nojekyll
+/test/current-behavior.generated.mjs

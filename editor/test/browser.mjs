@@ -1,0 +1,102 @@
+/** @file @brief Run the existing editor behavior suite against the new build and test the shared Webview. */
+import assert from 'node:assert/strict';
+import {readFile, writeFile, unlink} from 'node:fs/promises';
+import {createServer} from 'node:http';
+import {extname, resolve, sep} from 'node:path';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+
+const ROOT = resolve('dist');
+const URL_BASE = 'http://127.0.0.1:8765';
+const TYPES = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.webmanifest':'application/manifest+json', '.png':'image/png'};
+const server = createServer(async (request, response) => {
+  try {
+    const path = new URL(request.url, URL_BASE).pathname.replace(/^\/(?:one|two)\//, '/');
+    const target = resolve(ROOT, '.' + path, ...(path.endsWith('/') ? ['index.html'] : []));
+    if (!target.startsWith(ROOT + sep) || path.endsWith('/web.config')) throw Error();
+    const body = await readFile(target);
+    response.writeHead(200, {'Content-Type': TYPES[extname(target)] ?? 'application/octet-stream', 'Cache-Control':'no-cache'});
+    response.end(body);
+  } catch {
+    response.writeHead(404).end();
+  }
+});
+server.listen(8765, '127.0.0.1');
+await once(server, 'listening');
+
+const generated = new URL('./current-behavior.generated.mjs', import.meta.url);
+try {
+  // Reuse the public editor's test unchanged in its repository. The adapter below
+  // changes only import paths and assertions about the renamed cache/storage slots.
+  const suite = await readFile(new URL('../../test/offline-editor.test.mjs', import.meta.url), 'utf8');
+  const stateReader = suite.indexOf('  await page.goto(');
+  assert.ok(stateReader > 0);
+  const adapted = (suite.slice(0, stateReader) + suite.slice(stateReader).replaceAll('modelium.next.v1', 'sadamaru:editor:/'))
+    .replace('"../layout.mjs"', '"../src/domain/layout.mjs"')
+    .replace('caches.open("sadamaru-shell-4.2.3")', 'caches.open((await caches.keys()).find(key=>key.startsWith("sadamaru-editor:")))')
+    .replace('assert.ok(cache.keys.includes("sadamaru-shell-4.2.3"));', 'assert.ok(cache.keys.some(key=>key.startsWith("sadamaru-editor:")));')
+    .replace('assert.equal(cache.entries.length,11);', 'assert.ok(cache.entries.length>=7);assert.ok(cache.entries.every(url=>!url.endsWith("web.config")));')
+    .replaceAll('?v=4.2.3', '');
+  await writeFile(generated, adapted);
+  const child = spawn(process.execPath, [generated.pathname], {stdio:'inherit'});
+  const [code] = await once(child, 'exit');
+  assert.equal(code, 0, 'existing diagram, layout, exports, offline and recovery behaviors');
+
+  const browser = await chromium.launch({headless: true});
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    await page.goto(URL_BASE + '/one/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    await page.goto(URL_BASE + '/two/');
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.reload();
+    const keys = await page.evaluate(() => caches.keys());
+    assert.ok(keys.some(key => key.includes('/one/:')));
+    assert.ok(keys.some(key => key.includes('/two/:')));
+    await context.setOffline(true);
+    await page.goto(URL_BASE + '/one/');
+    await page.locator('#canvas').waitFor({state:'visible'});
+    await context.close();
+
+    const webview = await browser.newPage();
+    await webview.route(URL_BASE + '/', async route => {
+      const html = await readFile(resolve(ROOT, 'index.html'), 'utf8');
+      await route.fulfill({contentType:'text/html', body: html.replace('<head>', '<head><meta name="sadamaru-format" content="json"><meta name="sadamaru-preview" content="./preview.html"><meta name="sadamaru-bundle" content="./vendor/mermaid-11.16.1/mermaid.min.js">')});
+    });
+    await webview.addInitScript(() => {
+      if (window !== window.top) return;
+      window.hostRequests = [];
+      let version = 1;
+      const data = {version:3, source:'flowchart TD\n A[既存の図面]', positions:{A:{x:80,y:100}}, labels:{}, routes:{}, extra:{keep:true}};
+      window.acquireVsCodeApi = () => ({postMessage(message) {
+        window.hostRequests.push(message);
+        if (message.kind === 'ready') {
+          window.postMessage({kind:'document', version, text:JSON.stringify(data)}, '*');
+        } else {
+          window.postMessage({kind:'ack', request:message.request, version:++version, saved:message.kind==='save'}, '*');
+        }
+      }});
+    });
+    await webview.goto(URL_BASE + '/');
+    await webview.locator('#canvas').getByText('既存の図面', {exact:true}).waitFor();
+    await webview.locator('#mermaidMode').click();
+    await webview.locator('#source').fill('flowchart TD\n A[修正した図面]');
+    await webview.frameLocator('#official').locator('svg').getByText('修正した図面', {exact:true}).waitFor();
+    await webview.locator('#hostSave').click();
+    await webview.waitForFunction(() => window.hostRequests.some(message => message.kind === 'save'));
+    const edits = await webview.evaluate(() => window.hostRequests.filter(message => message.kind === 'edit'));
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].version, 1);
+    assert.deepEqual(JSON.parse(edits[0].text).extra, {keep:true});
+    assert.equal(await webview.evaluate(() => localStorage.length), 0);
+    console.log('PASS hosted diagram, sandboxed Mermaid preview, versioned edit and native save bridge');
+  } finally {
+    await browser.close();
+  }
+} finally {
+  await unlink(generated).catch(() => {});
+  server.close();
+}

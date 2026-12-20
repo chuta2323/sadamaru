@@ -1,0 +1,58 @@
+{
+  "name": "sadamaru-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/assets.mjs && vite",
+    "build": "node scripts/assets.mjs && tsc --noEmit && vite build",
+    "test": "node --test test/*.test.mjs",
+    "test:browser": "node test/browser.mjs",
+    "test:vscode": "node test/vscode-run.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@types/node": "24.10.9",
+    "@types/react": "19.2.9",
+    "@types/react-dom": "19.2.3",
+    "@vscode/test-electron": "2.5.2",
+    "typescript": "5.9.3",
+    "vite": "7.3.1"
+  },
+  "displayName": "sadamaru.",
+  "publisher": "chuta2323",
+  "main": "extension/extension.cjs",
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "activationEvents": [
+    "onCustomEditor:sadamaru.editor"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "sadamaru.editor",
+        "displayName": "sadamaru. 図面エディター",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.md"
+          },
+          {
+            "filenamePattern": "*.mmd"
+          },
+          {
+            "filenamePattern": "*.mermaid"
+          }
+        ],
+        "priority": "option"
+      }
+    ]
+  }
+}

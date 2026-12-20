@@ -1,0 +1,26 @@
+name: Phase 4 shared editor
+on:
+  push:
+    branches: [rebuild/sadamaru-phase4]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: editor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm test && node --test ../test/model.test.mjs ../test/layout.test.mjs
+      - run: node --check extension/extension.cjs
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:browser
+      - run: xvfb-run -a npm run test:vscode
