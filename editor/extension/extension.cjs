@@ -2,7 +2,7 @@
 'use strict';
 const vscode = require('vscode');
 const fs = require('node:fs/promises');
-const {randomBytes} = require('node:crypto');
+const {createHash, randomBytes} = require('node:crypto');
 const {fileFormat, readProject, writeProject, changedRange} = require('./document.cjs');
 
 /** @brief Apply a version-checked edit as one VS Code workspace operation. */
@@ -75,8 +75,14 @@ function activate(context) {
         incoming.dispose();
         changes.dispose();
       });
-      const html = await fs.readFile(vscode.Uri.joinPath(dist, 'index.html').fsPath, 'utf8');
-      const csp = `default-src 'none'; script-src 'nonce-${nonce}' ${webview.cspSource}; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data: blob:; connect-src ${webview.cspSource}; frame-src ${webview.cspSource}; font-src ${webview.cspSource};`;
+      const [html, preview] = await Promise.all(['index.html', 'preview.html'].map(path =>
+        fs.readFile(vscode.Uri.joinPath(dist, path).fsPath, 'utf8')));
+      // The opaque iframe inherits the Webview CSP. Permit the exact local renderer
+      // bootstrap and its in-memory bundle without allowing arbitrary inline scripts.
+      const bootstrap = preview.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+      if (!bootstrap) throw Error('Mermaidプレビューの起動コードが見つかりません。');
+      const hash = createHash('sha256').update(bootstrap.replace(/\r\n?/g, '\n')).digest('base64');
+      const csp = `default-src 'none'; script-src 'nonce-${nonce}' 'sha256-${hash}' ${webview.cspSource} blob:; style-src ${webview.cspSource} 'unsafe-inline'; img-src ${webview.cspSource} data: blob:; connect-src ${webview.cspSource}; frame-src ${webview.cspSource}; font-src ${webview.cspSource};`;
       const settings = `<meta name="sadamaru-format" content="${format === 'json' ? 'json' : 'source'}"><meta name="sadamaru-preview" content="${asset('preview.html')}"><meta name="sadamaru-bundle" content="${asset('vendor/mermaid-11.16.1/mermaid.min.js')}">`;
       webview.html = html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}">${settings}`)
         .replace(/<link[^>]*rel="manifest"[^>]*>/g, '')

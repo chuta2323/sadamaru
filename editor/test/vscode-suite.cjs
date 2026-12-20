@@ -43,7 +43,13 @@ async function verifyWebview(folder) {
       return JSON.parse(content).source.includes('AfterWebview');
     }, 'Webviewの保存がファイルに反映されません。');
     const preview = frame.frameLocator('#official');
-    await preview.locator('svg').getByText('AfterWebview', {exact:true}).waitFor({timeout:20000});
+    try {
+      await preview.locator('svg').getByText('AfterWebview', {exact:true}).waitFor({timeout:22000});
+    } catch (error) {
+      console.error('Preview status:', await frame.locator('#previewStatus').textContent(),
+        'iframe:', await preview.locator('#error').textContent({timeout:1000}).catch(() => '(unavailable)'));
+      throw error;
+    }
     await frame.locator('#undo').click({timeout:10000});
     await waitFor(async () => (await frame.locator('#source').inputValue()).includes('BeforeWebview'), 'WebviewのUndoが反映されません。');
     await frame.locator('#redo').click({timeout:10000});

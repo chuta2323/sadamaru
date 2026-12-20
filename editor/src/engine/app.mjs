@@ -20,7 +20,7 @@ let lastFlowKind=null;
 const touches=new Map();
 let pinch=null;
 let rectangleCache=null,pathCache=null,dragFrame=0,dragPreview=null;
-const official=createPreview($("official"),$("previewStatus"),bindings.signal,hosted);
+const official=createPreview($("official"),$("previewStatus"),bindings.signal);
 /** @brief Safely create an SVG element.
  * @param [in] tag Element name.
  * @param [in] attrs Attributes.

@@ -8,7 +8,7 @@ const LOAD_TIMEOUT=20000;
  * @param [in] status Preview status element.
  * @return Controller with render(source).
  */
-export function createPreview(frame,status,signal,hosted){
+export function createPreview(frame,status,signal){
   let source="",sent=null,bundle=null,ready=false,loading=false,timeout=null;
   /** @brief Display a load error and allow retry on the next render request.
    * @param [in] message Error message.
@@ -29,11 +29,11 @@ export function createPreview(frame,status,signal,hosted){
     try{
       const localPreview=document.querySelector('meta[name="sadamaru-preview"]')?.content;
       const localBundle=document.querySelector('meta[name="sadamaru-bundle"]')?.content;
-      const responses=await Promise.all([hosted?null:fetch(PREVIEW_URL),fetch(localBundle||BUNDLE_URL)]);
-      if(responses.some(response=>response&&!response.ok))throw Error("同梱ファイルがありません。");
-      const [html,js]=await Promise.all(responses.map(response=>response?.text()));
+      const responses=await Promise.all([fetch(localPreview||PREVIEW_URL),fetch(localBundle||BUNDLE_URL)]);
+      if(responses.some(response=>!response.ok))throw Error("同梱ファイルがありません。");
+      const [html,js]=await Promise.all(responses.map(response=>response.text()));
       if(!js.trim())throw Error("Mermaid本体が空です。");
-      bundle=js;timeout=setTimeout(()=>fail("初期化がタイムアウトしました。Mermaid画面を開き直してください。"),LOAD_TIMEOUT);if(hosted){frame.src=localPreview;}else{frame.srcdoc=html;}
+      bundle=js;timeout=setTimeout(()=>fail("初期化がタイムアウトしました。Mermaid画面を開き直してください。"),LOAD_TIMEOUT);frame.srcdoc=html;
     }catch(error){
       fail("読み込み失敗: "+error.message+"。Mermaid画面を開き直してください。");
     }
