@@ -353,6 +353,17 @@ function lanes(rects,axis,a,b){
   const nearby=[...new Set(values)].sort((x,y)=>Math.abs(x-center)-Math.abs(y-center)||x-y).slice(0,MAX_LANES);
   return [...new Set([...nearby,...outer])];
 }
+/** @brief Record only segments that affect later automatic routes.
+ * @param [in,out] previous Orthogonal segments in drawing order.
+ * @param [in] points Final path after any shared trunk adjustment.
+ */
+export function recordSegments(previous,points){
+  for(const line of segments(points)){
+    if(line.vertical||line.horizontal){
+      previous.push(line);
+    }
+  }
+}
 /** @brief Generate a polyline between two node rectangles or lifelines.
  * @param [in] a Source rectangle.
  * @param [in] b Target rectangle.
@@ -361,10 +372,11 @@ function lanes(rects,axis,a,b){
  * @param [in] geometry Optional fixed endpoints, route and bends.
  * @param [in] obstacles Other node rectangles.
  * @param [in] priorPaths Previously routed connectors in model order.
+ * @param [in] previous Precomputed segments when drawing a whole diagram.
  * @return Array of points.
  * @note Automatic routing is a bounded heuristic. Explicit bends and straight lines take precedence.
  */
-export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[]){
+export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[],previous=null){
   const ax=a.x+a.w/2,ay=a.y+a.h/2,bx=b.x+b.w/2,by=b.y+b.h/2;
   if(sequence){
     const y=geometry.sequenceY??150+index*60;
@@ -388,7 +400,12 @@ export function route(a,b,sequence,index,geometry={},obstacles=[],priorPaths=[])
     return simplify(result);
   }
   const all=Array.from(new Set([a,b,...obstacles])),others=all.filter(r=>r!==a&&r!==b);
-  const previous=Array.from(priorPaths).flatMap(segments).filter(s=>s.vertical||s.horizontal);
+  if(!previous){
+    previous=[];
+    for(const path of priorPaths){
+      recordSegments(previous,path);
+    }
+  }
   const starts=fixedStart?[fixedStart]:sidePorts(a),ends=fixedEnd?[fixedEnd]:sidePorts(b);
   const pairs=starts.flatMap(start=>ends.map(end=>({start,end,first:escapePort(a,start),last:escapePort(b,end)})));
   pairs.sort((p,q)=>Math.abs(p.start.x-p.end.x)+Math.abs(p.start.y-p.end.y)-Math.abs(q.start.x-q.end.x)-Math.abs(q.start.y-q.end.y));

@@ -12,10 +12,34 @@ export default defineConfig({
     for(const path of paths){hash.update(path.slice(root.length));hash.update(await readFile(path));}
     const version=hash.digest('hex').slice(0,16);
     const assets=paths.map(path=>'./'+path.slice(root.length+1).replaceAll('\\','/'));
+    const renderer = assets.find(path => path.endsWith('/mermaid.min.js'));
+    if (!renderer) throw Error('Missing offline Mermaid renderer');
+    const digest = createHash('sha256').update(await readFile(resolve(root, renderer))).digest('base64');
     const script=`const PREFIX='sadamaru-editor:'+self.registration.scope+':';
 const CACHE=PREFIX+${JSON.stringify(version)};
 const ASSETS=${JSON.stringify(assets)};
-self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS.map(path=>new Request(path,{cache:'reload'}))))));
+const RENDERER=${JSON.stringify(renderer)};
+const DIGEST=${JSON.stringify(digest)};
+/** @brief Reuse only verified renderer bytes from this application's previous installation.
+ * @param [in] cache Destination cache for the new build.
+ */
+async function installRenderer(cache) {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith(PREFIX) || name === CACHE) continue;
+    const hit = await caches.match(RENDERER, {cacheName:name});
+    if (!hit) continue;
+    const hash = await crypto.subtle.digest('SHA-256', await hit.clone().arrayBuffer());
+    if (btoa(String.fromCharCode(...new Uint8Array(hash))) === DIGEST) return cache.put(RENDERER, hit);
+  }
+  return cache.add(new Request(RENDERER, {cache:'reload', integrity:'sha256-' + DIGEST}));
+}
+/** @brief Keep the active cache until the entire replacement is available. */
+async function installShell() {
+  const cache = await caches.open(CACHE);
+  const shell = ASSETS.filter(path => path !== RENDERER).map(path => new Request(path,{cache:'reload'}));
+  await Promise.all([cache.addAll(shell), installRenderer(cache)]);
+}
+self.addEventListener('install',event=>event.waitUntil(installShell()));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith(PREFIX)&&key!==CACHE).map(key=>caches.delete(key))))));
 self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET')return;

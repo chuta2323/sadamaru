@@ -10,9 +10,14 @@ import {chromium} from 'playwright';
 const ROOT = resolve('dist');
 const URL_BASE = 'http://127.0.0.1:8765';
 const TYPES = {'.html':'text/html', '.js':'text/javascript', '.css':'text/css', '.webmanifest':'application/manifest+json', '.png':'image/png'};
+const rendererRequests = [];
 const server = createServer(async (request, response) => {
   try {
-    const path = new URL(request.url, URL_BASE).pathname.replace(/^\/(?:one|two)\//, '/');
+    const pathname = new URL(request.url, URL_BASE).pathname;
+    if (pathname.endsWith('/mermaid.min.js')) {
+      rendererRequests.push(pathname);
+    }
+    const path = pathname.replace(/^\/(?:one|two)\//, '/');
     const target = resolve(ROOT, '.' + path, ...(path.endsWith('/') ? ['index.html'] : []));
     if (!target.startsWith(ROOT + sep) || path.endsWith('/web.config')) throw Error();
     const body = await readFile(target);
@@ -47,6 +52,16 @@ try {
   try {
     const context = await browser.newContext();
     const page = await context.newPage();
+    // Simulate two updates. One cache contains the expected renderer, the other is stale.
+    await page.goto(URL_BASE + '/manifest.webmanifest');
+    await page.evaluate(async () => {
+      const renderer = 'vendor/mermaid-11.16.1/mermaid.min.js';
+      const first = await caches.open('sadamaru-editor:' + location.origin + '/one/:old');
+      const second = await caches.open('sadamaru-editor:' + location.origin + '/two/:old');
+      await first.add('/one/' + renderer);
+      await second.put('/two/' + renderer, new Response('stale'));
+    });
+    rendererRequests.length = 0;
     await page.goto(URL_BASE + '/one/');
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.reload();
@@ -56,9 +71,14 @@ try {
     const keys = await page.evaluate(() => caches.keys());
     assert.ok(keys.some(key => key.includes('/one/:')));
     assert.ok(keys.some(key => key.includes('/two/:')));
+    assert.deepEqual(rendererRequests, ['/two/vendor/mermaid-11.16.1/mermaid.min.js']);
+    assert.ok(!keys.some(key => key.endsWith(':old')));
     await context.setOffline(true);
     await page.goto(URL_BASE + '/one/');
     await page.locator('#canvas').waitFor({state:'visible'});
+    await page.locator('#mermaidMode').click();
+    await page.frameLocator('#official').locator('svg').first().waitFor();
+    console.log('PASS verified renderer reuse, stale fallback and offline preview');
     await context.close();
 
     const webview = await browser.newPage();

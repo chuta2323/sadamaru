@@ -1,6 +1,6 @@
 /** @file app.mjs @brief Mermaid source editing, direct manipulation, persistence and export. */
 import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCell,transitionCsv} from "../domain/model.mjs";
-import {snap,size,autoLayout,route,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "../domain/layout.mjs";
+import {snap,size,autoLayout,route,recordSegments,midpoint,ports,nearestPort,nextNodePosition,shareRoute,flowLines,moveRouteHandle} from "../domain/layout.mjs";
 import {createPreview} from "./mermaid-preview.mjs";
 /** @brief Connect the original direct-manipulation controller to a shared React shell and host. */
 export function mountEditor(root, host) {
@@ -291,7 +291,7 @@ function sequenceRows(map){
 function diagramPaths(map){
   const key=JSON.stringify(state.routes);
   if(pathCache?.map===map&&pathCache.key===key)return pathCache.paths;
-  const paths=new Map(),obstacles=[...map.values()],sequence=graph.type==="sequence";
+  const paths=new Map(),previousSegments=[],obstacles=[...map.values()],sequence=graph.type==="sequence";
   const counts=new Map(),incoming=new Map(),outgoing=new Map();
   const rows=sequence?sequenceRows(map):null;
   if(graph.type==="flow"){
@@ -303,7 +303,7 @@ function diagramPaths(map){
     const a=map.get(e.from),b=map.get(e.to);
     if(!a||!b)continue;
     const geometry=state.routes[e.id]??{};
-    let points=route(a,b,sequence,i,sequence?{...geometry,sequenceY:rows[i]}:geometry,obstacles,paths.values());
+    let points=route(a,b,sequence,i,sequence?{...geometry,sequenceY:rows[i]}:geometry,obstacles,undefined,previousSegments);
     if(graph.type==="flow"&&points.length>2&&!e.label&&a!==b&&geometry.mode!=="straight"&&!geometry.points?.length){
       const split=(counts.get(e.from)??0)>=3;
       const candidates=[...new Set([...(incoming.get(e.to)??[]),...(split?outgoing.get(e.from)??[]:[])])].sort((a,b)=>a-b);
@@ -322,6 +322,9 @@ function diagramPaths(map){
       }
     }
     paths.set(e.id,points);
+    if(!sequence){
+      recordSegments(previousSegments,points);
+    }
     if(graph.type==="flow"&&!e.label&&e.from!==e.to&&geometry.mode!=="straight"&&!geometry.points?.length){
       if(!incoming.has(e.to)){incoming.set(e.to,[]);}
       if(!outgoing.has(e.from)){outgoing.set(e.from,[]);}
