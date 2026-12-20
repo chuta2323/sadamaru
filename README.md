@@ -1,18 +1,13 @@
-# > sadamaru. v5.0.0
+# > sadamaru.
 
-[ブラウザで開く](https://chuta2323.github.io/sadamaru/) · [配布ファイル](https://github.com/chuta2323/sadamaru/releases/latest) · [コードの読み方](editor/README.md)
+フローチャート、クラス図、状態図、シーケンス図を作図し、Mermaidで確認できます。
 
-## ローカル起動
+[ブラウザで開く](https://chuta2323.github.io/sadamaru/) · [配布ファイル](https://github.com/chuta2323/sadamaru/releases/latest)
 
-Node.js 24で `cd editor` → `npm ci` → `npm run dev`。配色は `editor/src/styles/theme.css`、保存処理は `editor/src/platform/` にあります。ルートの静的ファイルはGitHub Pages用のビルド結果です。
+1. 図の種類を選び、作図領域で図形と接続線を追加します。ラベルはダブルクリックで編集します。
+2. 状態図では状態遷移表を開き、セルに補足を書き足せます。「Mermaid」ではソースの編集とプレビューができます。
+3. ブラウザに編集中の図面を自動保存します。配置・経路・補足を保持する場合や、別端末に移す場合はJSONで書き出します。
 
-## 検証
+初回のオンライン読み込みが済むとオフラインでも利用できます。VS CodeではVSIXをインストールし、JSON・Markdown・Mermaidファイルを「エディターを再度開く」から sadamaru. で開きます。Markdownは閉じたMermaidコードブロックが1つのファイルに対応します。保存とUndo/RedoはVS Codeの標準操作です。
 
-`editor` 内で `npm run build` → `npm test` → `npx playwright install chromium` → `npm run test:browser`。旧版との比較に必要な準備は上の「コードの読み方」を参照してください。VS Codeの統合試験は `npm run test:vscode` です。
-
-## 配布
-
-- ReleaseのPWA ZIPを展開し、IISの任意のサブフォルダーに配置します。HTTPS、静的コンテンツ、既定のドキュメントを有効にします。Node.jsは不要です。末尾に / を付けたURLで開いてください。
-- 静的ファイルは相対パスです。web.configでwebmanifestのMIMEとキャッシュ再検証を設定します。IISで設定がロックされている場合はサーバー側で同等の設定をしてください。
-- 初回はオンラインで開きます。更新時はファイル一式を入れ替え、オンラインで開いてから全タブとアプリを閉じて開き直します。別のURLや端末に移す前にJSONを保存してください。
-- VS Codeは「VSIXからのインストール」で導入し、対象ファイルを「エディターを再度開く」から選びます。保存とUndo/RedoはVS Code標準機能です。
+自分のサーバーではReleaseのPWA ZIPをHTTPSで静的配信できます。[IISの設定と開発手順](CONTRIBUTING.md)
