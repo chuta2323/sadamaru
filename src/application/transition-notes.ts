@@ -1,4 +1,5 @@
 /** @file @brief Edit and validate the supplements attached to transition cells. */
+import {transitionTable, type Graph} from "../domain/model.ts";
 
 /** @brief Saved supplemental text and its link to a transition cell. */
 export interface TransitionNote {
@@ -71,4 +72,21 @@ export function updateTransitionNote(current: TransitionNote[], target: NoteTarg
     notes.push({from, event, stateName, text, detached: false});
   }
   return transitionNotes(notes);
+}
+
+
+/** @brief Detach annotations with no matching state/event and refresh state names.
+ * @param [in] current Saved annotations.
+ * @param [in] next Successfully parsed graph.
+ * @return Reconciled annotations, without modifying the input.
+ */
+export function reconcileTransitionNotes(current: TransitionNote[], next: Graph): TransitionNote[] {
+  if (!current.length) return current;
+  const table=next.type==="state"?transitionTable(next):null;
+  const rows=new Set(table?.rows.map(n=>n.id)??[]),events=new Set(table?.events??[]);
+  return current.map(note => {
+    if (note.detached) return note;
+    if (!rows.has(note.from)||!events.has(note.event)) return {...note, detached:true};
+    return {...note,stateName:table?.names.get(note.from)??note.stateName};
+  });
 }

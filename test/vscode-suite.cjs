@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const vscode = require('vscode');
-const {chromium} = require('playwright');
+const {chromium} = require('@playwright/test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {replaceProject, fileFormat, readProject} = require('../extension/extension.cjs');
 
@@ -38,6 +38,8 @@ async function verifyWebview(folder) {
     await frame.locator('#source').fill('flowchart TD\n A[AfterWebview]');
     await frame.locator('#hostSave').click({timeout:10000});
     await waitFor(async () => {
+      const document = vscode.workspace.textDocuments.find(item => item.uri.toString() === uri.toString());
+      if (!document || document.isDirty || !document.getText().includes("AfterWebview")) return false;
       const content = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString();
       return JSON.parse(content).source.includes('AfterWebview');
     }, 'Webviewの保存がファイルに反映されません。');

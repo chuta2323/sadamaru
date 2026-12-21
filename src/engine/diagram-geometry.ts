@@ -25,7 +25,7 @@ export function sequenceRows(graph: Graph, map: ReadonlyMap<string, Rectangle>){
  * @return Bounds and path computations accepting the current project.
  */
 export function createDiagramGeometry() {
-  let rectangleCache: {graph: Graph; key: string; layout: Map<string, Point>; dimensions: Map<string, {w: number; h: number}>; map: Map<string, PlacedNode>} | undefined;
+  let rectangleCache: {graph: Graph; key: string; layout?: Map<string, Point>; dimensions: Map<string, {w: number; h: number}>; map: Map<string, PlacedNode>} | undefined;
   let pathCache: {map: Map<string, PlacedNode>; key: string; paths: Map<string, Point[]>} | undefined;
 
   /** @brief Build diagram rectangles from persisted or generated positions.
@@ -36,9 +36,10 @@ export function createDiagramGeometry() {
     if(rectangleCache && rectangleCache.graph===graph&&rectangleCache.key===key)return rectangleCache.map;
     // The automatic layout depends only on the immutable parsed graph.
     const cached=rectangleCache?.graph===graph?rectangleCache:null;
-    const layout=cached?.layout??autoLayout(graph),dimensions=cached?.dimensions??new Map(graph.nodes.map(n=>[n.id,size(n,graph.type)])),map=new Map<string, PlacedNode>();
+    let layout=cached?.layout;
+    const dimensions=cached?.dimensions??new Map(graph.nodes.map(n=>[n.id,size(n,graph.type)])),map=new Map<string, PlacedNode>();
     for(const n of graph.nodes){
-      const p = Object.hasOwn(positions,n.id) ? positions[n.id] : {...layout.get(n.id)! , w: 0, h: 0};
+      const p = Object.hasOwn(positions,n.id) ? positions[n.id] : {...(layout ??= autoLayout(graph)).get(n.id)!, w: 0, h: 0};
       const natural=dimensions.get(n.id)!,fixed=["start","end"].includes(n.kind);
       map.set(n.id,{...p,w:fixed?natural.w:Math.max(natural.w,p.w??0),h:fixed||graph.type==="sequence"?natural.h:Math.max(natural.h,p.h??0),node:n,y:graph.type==="sequence"?40:p.y});
     }
