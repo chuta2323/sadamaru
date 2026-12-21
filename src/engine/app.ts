@@ -1,16 +1,15 @@
 /** @file @brief Mermaid source editing, direct manipulation, persistence and export. */
-import {TYPES,NODE_TYPES,EDGE_TYPES,parse,serialize,example,newId,detectType,transitionTable,transitionCsv} from "../domain/model.ts";
+import {TYPES,NODE_TYPES,EDGE_TYPES,parse,newId,detectType,transitionTable,transitionCsv} from "../domain/model.ts";
 import {snap,size,route,midpoint,ports,nearestPort,nextNodePosition,moveRouteHandle} from "../domain/layout.ts";
 import {createElement} from "react";
 import {createRoot} from "react-dom/client";
 import {TransitionWorkspace} from "../components/TransitionWorkspace.tsx";
-import {updateTransitionNote} from "../application/transition-notes.ts";
-import {MAX_SOURCE, MAX_COORD, readProject as project, writeProject} from "../domain/project.ts";
+import {EditorSession, emptyProject} from "../application/editor-session.ts";
+import {MAX_SOURCE, MAX_COORD, readProject as project} from "../domain/project.ts";
 import {createDiagramGeometry, sequenceRows} from "./diagram-geometry.ts";
 import {drawGraph, svg, nodeGraphic, definitions, edgeAppearance} from "./diagram-svg.ts";
 import {createPreview} from "./mermaid-preview.ts";
 import type {DiagramType, DiagramEdge, Graph} from '../domain/model.ts';
-import type {Project} from '../domain/project.ts';
 import type {Point, Rectangle, RouteGeometry} from '../domain/layout.ts';
 import type {PlacedNode} from './diagram-geometry.ts';
 import type {Selection} from './diagram-svg.ts';
@@ -101,8 +100,6 @@ export function mountEditor(root: HTMLElement, canvas: SVGSVGElement, host: Edit
 const bindings = new AbortController();
 const hosted = host.mode === "vscode";
 const sourceOnly = host.format === "source";
-let loadingProject = false, awaitingFile = hosted, acknowledged = "", sent = "";
-const MAX_HISTORY=50;
 /** @brief Resolve a control from the editor markup.
  * @param [in] id Control ID.
  * @return The corresponding mounted element.
@@ -115,12 +112,11 @@ function $(id: string): HTMLElement | SVGElement {
   return element;
 }
 const surface=$("surface");
-let state: Project={source:example("flow"),positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)};
+const session = new EditorSession(host, {refresh:rebuild, changed:notifyView, sourceError:message=>status("codeStatus",message,true), editError:error=>status("status",errorText(error),true)});
 let graph: Graph | null = null, selection: Selection | null = null, drag: Drag | null = null;
-let undo: string[] = [], redo: string[] = [];
-let timer: ReturnType<typeof setTimeout> | null = null, copying = false, lastTap: Tap | null = null;
+let copying = false, lastTap: Tap | null = null;
 let view: View = {x:0,y:0,scale:1};
-let inline: Inline | null = null, mode: WorkspaceMode = "diagram", lastValidGraph: Graph | null = null, edgeOp = "-->";
+let inline: Inline | null = null, mode: WorkspaceMode = "diagram", edgeOp = "-->";
 let lastFlowKind: string | null = null;
 const touches=new Map<number, Point>();
 let pinch: Pinch | null = null;
@@ -134,86 +130,26 @@ const official=createPreview($("official"),$("previewStatus"),bindings.signal);
  * @param [in] error Error state.
  */
 function status(id: string,value: string,error=false){$(id).textContent=value;$(id).classList.toggle("error",error);}
-/** @brief Preserve annotations whose state or event was removed, without assigning them to a different cell.
- * @param [in] next Successfully parsed graph.
- */
-function reconcileTransitionNotes(next: Graph){
-  if(!state.transitionNotes?.length)return;
-  const table=next.type==="state"?transitionTable(next):null;
-  const rows=new Set(table?.rows.map(n=>n.id)??[]),events=new Set(table?.events??[]);
-  for(const note of state.transitionNotes){
-    if(note.detached)continue;
-    if(!rows.has(note.from)||!events.has(note.event)){
-      note.detached=true;
-    }else{
-      note.stateName=table?.names.get(note.from) ?? note.stateName;
-    }
-  }
-}
-/** @brief Serialize the working state for undo and persistence.
- * @return State snapshot.
- */
-function snapshot(){return writeProject(state);}
-
-let sourceText = state.source;
 /** @brief Publish the source draft and toolbar state to both host views. */
 function notifyView() {
   publishView({
     mode,
     tableAvailable: graph?.type === 'state',
-    source: sourceText,
-    sourceDisabled: awaitingFile,
-    canUndo: !awaitingFile && (hosted || undo.length > 0),
-    canRedo: !awaitingFile && (hosted || redo.length > 0),
+    source: session.source,
+    sourceDisabled: session.awaitingFile,
+    canUndo: session.canUndo,
+    canRedo: session.canRedo,
   });
 }
 
-/** @brief Replace the displayed source while keeping text edits batched.
- * @param [in] value Source draft from React.
- */
-function changeSource(value: string) {
-  sourceText = value;
-  notifyView();
-  if (timer !== null) clearTimeout(timer);
-  timer = setTimeout(() => {timer = null; flush();}, 220);
-}
-/** @brief Retain changed snapshots only.
- * @param [in] before Previous project snapshot.
- */
-function remember(before: string){
-  if(hosted||before===snapshot())return;
-  undo.push(before);if(undo.length>MAX_HISTORY){undo.shift();}redo=[];
-}
-/** @brief Persist only when the project changed.
- */
-function persist(){
-  if(!loadingProject&&!awaitingFile){
-    const value=snapshot();
-    if(!hosted||sent!==value){
-      sent=value;
-      host.update(value);
-    }
-  }
-}
-/** @brief Restore a history state and refresh the editor.
- * @param [in,out] from Source stack.
- * @param [in,out] to Destination stack.
- */
-function restore(from: string[],to: string[]){
-  flush();
-  if(hosted){
-    finishInline(true);
-    host.history?.(from===undo?"undo":"redo");
-    return;
-  }
-  if(!from.length)return;
-  lastTap=null;
-  to.push(snapshot());state=project(JSON.parse(from.pop()!));lastValidGraph=null;sourceText=state.source;selection=null;rebuild();
+/** @brief Restore history and clear transient selection. */
+function restore(direction: "undo" | "redo"){
+  session.restore(direction,()=>finishInline(true),()=>{lastTap=null;selection=null;});
 }
 /** @brief Retrieve the current diagram bounds through the shared geometry cache. */
 function rectangles() {
   if (!graph) throw Error("図面を開いてください。");
-  return geometry.rectangles(graph, state.positions);
+  return geometry.rectangles(graph, session.document.positions);
 }
 
 /** @brief Draw from the current model using the same renderer for editing and export.
@@ -224,7 +160,7 @@ function rectangles() {
 function draw(parent: SVGSVGElement, interactive: boolean) {
   if (!graph) throw Error("図面を開いてください。");
   const map = rectangles();
-  return drawGraph(parent, interactive, graph, state, map, geometry.diagramPaths(graph, map, state.routes), selection);
+  return drawGraph(parent, interactive, graph, session.document, map, geometry.diagramPaths(graph, map, session.document.routes), selection);
 }
 
 /** @brief Update the independent viewport and grid. */
@@ -245,7 +181,7 @@ function render(){
   if(!graph||mode!=="diagram"){positionDrawingControls();return;}
   draw(canvas,true);
   if(drag?.kind==="node"&&graph.type!=="sequence"){
-    const map=rectangles(),paths=geometry.diagramPaths(graph,map,state.routes);
+    const map=rectangles(),paths=geometry.diagramPaths(graph,map,session.document.routes);
     drag.graphic=canvas.querySelector<SVGGElement>('[data-node="'+CSS.escape(drag.id)+'"]') ?? undefined;
     drag.paintOrigin=map.get(drag.id);
     drag.incident=[];
@@ -260,7 +196,7 @@ function render(){
   }
   if(drag?.kind==="label"){
     drag.labelGraphic=canvas.querySelector<SVGGElement>('[data-label="'+drag.id+'"]') ?? undefined;
-    drag.labelPaintOrigin=state.labels[drag.id]??{x:0,y:0};
+    drag.labelPaintOrigin=session.document.labels[drag.id]??{x:0,y:0};
   }
   if(inline?.kind==="message"){
     const points=messagePath(inline);
@@ -272,7 +208,7 @@ function render(){
     const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
     const map=rectangles(),origin=map.get(inline.from ?? "");
     if(origin){
-      const points=route(inline.nodeKind==="start"?r:origin,inline.nodeKind==="start"?origin:r,graph.type==="sequence",graph.edges.length,{},[...map.values()],geometry.diagramPaths(graph,map,state.routes).values()).map(p=>p.x+","+p.y).join(" ");
+      const points=route(inline.nodeKind==="start"?r:origin,inline.nodeKind==="start"?origin:r,graph.type==="sequence",graph.edges.length,{},[...map.values()],geometry.diagramPaths(graph,map,session.document.routes).values()).map(p=>p.x+","+p.y).join(" ");
       ghost.append(svg("polyline",{points,...edgeAppearance(inline.op,"","#f97316")}));
     }
     ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false,graph.type,selection));canvas.append(ghost);
@@ -298,7 +234,7 @@ function scheduleDragPaint(){
       const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
       if(p){dragPreview.setAttribute("points",p.x+","+p.y+" "+drag.end.x+","+drag.end.y);}
     }else if(drag.kind==="node"&&drag.graphic&&drag.paintOrigin&&drag.incident){
-      const p=state.positions[drag.id],dx=p.x-drag.paintOrigin.x,dy=p.y-drag.paintOrigin.y;
+      const p=session.document.positions[drag.id],dx=p.x-drag.paintOrigin.x,dy=p.y-drag.paintOrigin.y;
       drag.graphic.setAttribute("transform","translate("+dx+" "+dy+")");
       // Preview attached endpoints. Resolve obstacles and final label positions on release.
       const {id} = drag;
@@ -310,7 +246,7 @@ function scheduleDragPaint(){
         for(const line of lines){line.setAttribute("points",coords);}
       }
     }else if(drag.kind==="label"&&drag.labelGraphic&&drag.labelPaintOrigin){
-      const p=state.labels[drag.id],origin=drag.labelPaintOrigin;
+      const p=session.document.labels[drag.id],origin=drag.labelPaintOrigin;
       drag.labelGraphic.setAttribute("transform","translate("+(p.x-origin.x)+" "+(p.y-origin.y)+")");
     }else{
       render();
@@ -330,7 +266,7 @@ function zoomAt(scale: number,x=surface.clientWidth/2,y=surface.clientHeight/2){
 /** @brief Synchronize editing affordances and current selection.
  */
 function controls(){
-  const editable=!!graph&&!awaitingFile,type=graph?.type??detectType(state.source);
+  const editable=!!graph&&!session.awaitingFile,type=graph?.type??detectType(session.document.source);
   $("tableCsv").hidden=graph?.type!=="state";
   for(const button of $("diagramTypes").querySelectorAll("button")){
     button.setAttribute("aria-pressed",String(button.dataset.type===type));
@@ -358,9 +294,9 @@ function controls(){
 function rebuild(parsed: Graph | null = null,parseError: unknown = null){
   try{
     if(parseError)throw parseError;
-    graph=parsed??parse(state.source);
+    graph=parsed??parse(session.document.source);
     if(graph.type!=="flow"||!graph.nodes.length){lastFlowKind=null;}
-    lastValidGraph=graph;
+    session.recordGraph(graph);
     if(selection&&!(selection.kind==="node"?graph.nodes:graph.edges).some(n=>n.id===selection?.id)){selection=null;}
     canvas.removeAttribute("hidden");render();
     status("codeStatus","双方向同期 · 基本構文");
@@ -372,89 +308,16 @@ function rebuild(parsed: Graph | null = null,parseError: unknown = null){
   if(mode==="table"&&graph?.type!=="state"){
     setMode(graph?"diagram":"mermaid");
   }
-  controls();persist();
-  if(mode==="mermaid"){official.render(state.source);}
+  controls();session.persist();
+  if(mode==="mermaid"){official.render(session.document.source);}
   if(mode==="table"){renderTransitionTable();}
 }
-/** @brief Transfer geometry to unchanged relations in source order, including duplicates.
- * @param [in] old Previous parsed graph.
- * @param [in] next New parsed graph.
- */
-function remapRelations(old: Graph,next: Graph){
-  const key=(e: DiagramEdge)=>JSON.stringify([e.from,e.to,e.op,e.label]),buckets=new Map<string, {edges: DiagramEdge[]; index: number}>();
-  for(const edge of old.edges){
-    const id=key(edge);
-    if(!buckets.has(id)){buckets.set(id,{edges:[],index:0});}
-    buckets.get(id)!.edges.push(edge);
-  }
-  const matches=new Map<DiagramEdge, DiagramEdge>(),remaining=new Set(old.edges);
-  for(const edge of next.edges){
-    const bucket=buckets.get(key(edge)),match=bucket?.edges[bucket.index++];
-    if(match){matches.set(edge,match);remaining.delete(match);}
-  }
-  // A renamed parallel edge is identifiable only when one candidate remains on each side.
-  const groups=new Map<string,{before: DiagramEdge[]; after: DiagramEdge[]}>();
-  for(const [side,edges] of [["before",remaining],["after",next.edges.filter(e=>!matches.has(e))]] as const){
-    for(const edge of edges){
-      const id=JSON.stringify([edge.from,edge.to,edge.op]);
-      if(!groups.has(id)){groups.set(id,{before:[],after:[]});}
-      groups.get(id)![side].push(edge);
-    }
-  }
-  for(const {before,after} of groups.values()){
-    if(before.length===1&&after.length===1){matches.set(after[0],before[0]);}
-  }
-  const labels=Object.create(null),routes=Object.create(null);
-  for(const [edge,match] of matches){
-    if(Object.hasOwn(state.labels,match.id)){labels[edge.id]=state.labels[match.id];}
-    if(Object.hasOwn(state.routes,match.id)){routes[edge.id]=state.routes[match.id];}
-  }
-  state.labels=labels;state.routes=routes;
-}
-/** @brief Commit pending text editing before another operation.
- */
-function flush(){
-  if(timer!==null){clearTimeout(timer);timer=null;}
-  if(awaitingFile||sourceText===state.source)return;
-  const before=snapshot(),oldType=detectType(state.source),newType=detectType(sourceText);
-  if(sourceText.length>MAX_SOURCE){status("codeStatus","コードは10万文字までです。",true);sourceText=state.source;notifyView();return;}
-  state.source=sourceText;
-  if(oldType&&newType&&oldType!==newType){state.positions=Object.create(null);state.labels=Object.create(null);state.routes=Object.create(null);}
-  // Edge IDs are positional in Mermaid; retain offsets only for unchanged relations.
-  let next=null,parseError=null;
-  try{
-    next=parse(state.source);
-  }catch(error){
-    parseError=error;
-  }
-  if(next){
-    reconcileTransitionNotes(next);
-    const old=lastValidGraph;
-    if(old&&old.type===next.type){
-      remapRelations(old,next);
-    }else{
-      state.labels=Object.create(null);state.routes=Object.create(null);
-    }
-  }
-  remember(before);rebuild(next,parseError);
-}
-/** @brief Apply a GUI operation transactionally and serialize its supported model.
- * @param [in] change Model mutation.
- * @retval true Mutation committed.
- * @retval false Mutation rejected without changing the project.
- */
+/** @brief Apply a GUI operation, leaving view selection outside the document transaction. */
 function edit(change: (graph: Graph) => void){
-  flush();if(!graph||awaitingFile)return false;
-  const before=snapshot(),next=structuredClone(graph),previousSelection=selection;
-  try{
-    for(const [id,r] of rectangles()){if(!Object.hasOwn(state.positions,id)){state.positions[id]={x:r.x,y:r.y};}}
-    change(next);
-    const code=serialize(next);const parsed=parse(code);
-    if(parsed.nodes.length!==next.nodes.length||parsed.edges.length!==next.edges.length){throw Error("Mermaidに変換できない図形・接続があります。");}
-    state.source=code;sourceText=code;reconcileTransitionNotes(parsed);remember(before);rebuild(parsed);return true;
-  }catch(error){
-    state=project(JSON.parse(before));selection=previousSelection;sourceText=state.source;rebuild();status("status",errorText(error),true);return false;
-  }
+  session.flush();
+  if(!graph||session.awaitingFile)return false;
+  const previousSelection=selection;
+  return session.edit(graph,rectangles,change,()=>{selection=previousSelection;});
 }
 /** @brief Connect two nodes in the current diagram.
  * @param [in] from Source ID.
@@ -465,7 +328,7 @@ function edit(change: (graph: Graph) => void){
 function connect(from: string,to: string,fromPort?: string,toPort?: string){
   if(!from||!to||!graph)return;
   if(graph.type==="state"&&(from==="__end"||to==="__start")){status("status","開始へ入る線・終了から出る線は追加できません。",true);return;}
-  edit(g=>{const id="e"+g.edges.length;g.edges.push({id,from,to,op:edgeOp,label:g.type==="sequence"?"message":""});if(g.type!=="sequence"){state.routes[id]={mode:"orthogonal",fromPort,toPort};}selection={kind:"edge",id};});
+  edit(g=>{const id="e"+g.edges.length;g.edges.push({id,from,to,op:edgeOp,label:g.type==="sequence"?"message":""});if(g.type!=="sequence"){session.document.routes[id]={mode:"orthogonal",fromPort,toPort};}selection={kind:"edge",id};});
   controls();
 }
 /** @brief Retarget a relation while keeping its label and line type.
@@ -478,7 +341,7 @@ function reconnect(id: string,side: "from" | "to",hit: PortHit){
   const edge=graph.edges.find(e=>e.id===id);
   if(!edge||!hit)return;
   const key=side==="from"?"fromPort":"toPort";
-  if(edge[side]===hit.id&&(graph.type==="sequence"||state.routes[id]?.[key]===hit.port)){
+  if(edge[side]===hit.id&&(graph.type==="sequence"||session.document.routes[id]?.[key]===hit.port)){
     render();return;
   }
   const from=side==="from"?hit.id:edge.from,to=side==="to"?hit.id:edge.to;
@@ -520,16 +383,16 @@ function remove(){
   const selected=selection;
   edit(g=>{
     if(selected.kind==="node"){
-      g.nodes=g.nodes.filter(n=>n.id!==selected.id);g.edges=g.edges.filter(e=>e.from!==selected.id&&e.to!==selected.id);delete state.positions[selected.id];
+      g.nodes=g.nodes.filter(n=>n.id!==selected.id);g.edges=g.edges.filter(e=>e.from!==selected.id&&e.to!==selected.id);delete session.document.positions[selected.id];
     }else{g.edges=g.edges.filter(e=>e.id!==selected.id);}
-    const offsets=Object.create(null),geometry=Object.create(null);g.edges.forEach((e,i)=>{if(Object.hasOwn(state.labels,e.id)){offsets["e"+i]=state.labels[e.id];}if(Object.hasOwn(state.routes,e.id)){geometry["e"+i]=state.routes[e.id];}e.id="e"+i;});state.labels=offsets;state.routes=geometry;selection=null;
+    const offsets=Object.create(null),geometry=Object.create(null);g.edges.forEach((e,i)=>{if(Object.hasOwn(session.document.labels,e.id)){offsets["e"+i]=session.document.labels[e.id];}if(Object.hasOwn(session.document.routes,e.id)){geometry["e"+i]=session.document.routes[e.id];}e.id="e"+i;});session.document.labels=offsets;session.document.routes=geometry;selection=null;
   });
 }
 /** @brief Export the editable diagram without grid or handles.
  * @return SVG source and dimensions.
  */
 function exportDrawing(){
-  flush();if(mode!=="diagram"||!graph||!graph.nodes.length)throw Error("編集図面がありません。");
+  session.flush();if(mode!=="diagram"||!graph||!graph.nodes.length)throw Error("編集図面がありません。");
   const root=svg("svg",{width:1,height:1});
   root.style.position="absolute";root.style.left="-20000px";document.body.append(root);
   try{
@@ -557,10 +420,10 @@ async function png(drawing: Drawing): Promise<Blob>{
 $("diagramTypes").addEventListener("click",event=>{
   const button=(event.target as Element | null)?.closest<HTMLElement>("button[data-type]");
   if(!button||drag)return;
-  finishInline(true);flush();
+  finishInline(true);session.flush();
   const type=button.dataset.type as DiagramType | undefined;
   if (!type || !Object.hasOwn(TYPES,type)) return;
-  if(detectType(state.source)===type)return;
+  if(detectType(session.document.source)===type)return;
   if(!confirm("図種を変更して新規作成しますか？"))return;
   newDrawing(type);
 }, {signal: bindings.signal});
@@ -569,7 +432,7 @@ $("diagramTypes").addEventListener("click",event=>{
  */
 function newDrawing(type: DiagramType){
   lastFlowKind=null;
-  const before=snapshot();state={source:TYPES[type][1]+"\n",positions:Object.create(null),labels:Object.create(null),routes:Object.create(null)};view={x:0,y:0,scale:1};lastValidGraph=null;sourceText=state.source;selection=null;remember(before);rebuild();
+  session.replace(emptyProject(TYPES[type][1]+"\n"));view={x:0,y:0,scale:1};selection=null;rebuild();
 }
 /** @brief Add a supported shape at a world coordinate or the viewport center.
  * @param [in] kind Node type.
@@ -591,7 +454,7 @@ function addNode(kind: string,location?: Point){
     }else if(!location){
       while([...map.values()].some(r=>x<r.x+r.w+10&&x+dims.w+10>r.x&&y<r.y+r.h+10&&y+dims.h+10>r.y)){x+=20;y+=20;}
     }
-    g.nodes.push(node);state.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
+    g.nodes.push(node);session.document.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
   });
 }
 /** @brief Return shapes representable by the current Mermaid transition structure.
@@ -703,10 +566,10 @@ function changeNodeKind(id: string,next: string){
       const newNodeId=next==="state"?newId(g,next):"__"+next;
       node.id=newNodeId;node.kind=next;node.label=NODE_NAMES.state[next];
       const dims=size(node,g.type);
-      state.positions[newNodeId]={x:snap(old.x+(old.w-dims.w)/2),y:snap(old.y+(old.h-dims.h)/2)};
-      delete state.positions[id];
+      session.document.positions[newNodeId]={x:snap(old.x+(old.w-dims.w)/2),y:snap(old.y+(old.h-dims.h)/2)};
+      delete session.document.positions[id];
       for(const edge of g.edges){
-        const geometry=state.routes[edge.id];
+        const geometry=session.document.routes[edge.id];
         for(const [side,key] of ([["from","fromPort"],["to","toPort"]] as const)){
           if(edge[side]!==id)continue;
           edge[side]=newNodeId;
@@ -719,13 +582,13 @@ function changeNodeKind(id: string,next: string){
       return;
     }
     node.kind=next;
-    const natural=size(node,g.type),position=state.positions[id];
+    const natural=size(node,g.type),position=session.document.positions[id];
     const r={...old,node,w:Math.max(natural.w,position.w??0),h:Math.max(natural.h,position.h??0)};
     if(g.type==="sequence")return;
     // Preserve the relative attachment location when outlines use different port names.
     const before=ports(old);
     for(const edge of g.edges){
-      const geometry=state.routes[edge.id];
+      const geometry=session.document.routes[edge.id];
       if(!geometry)continue;
       for(const [endpoint,key] of ([[edge.from,"fromPort"],[edge.to,"toPort"]] as const)){
         const port = geometry[key];
@@ -770,7 +633,7 @@ function commitDraft(draft: Draft,label: string){
     const pseudo=["start","end"].includes(draft.nodeKind),r=draftRectangle(draft,pseudo?NODE_NAMES.state[draft.nodeKind]:label),origin=rectangles().get(draft.from ?? "");
     const existing=pseudo?g.nodes.find(n=>n.kind===draft.nodeKind):null,id=existing?.id??newId(g,draft.nodeKind),node={...r.node,id};
     if(!existing){
-      g.nodes.push(node);state.positions[id]={x:r.x,y:r.y};
+      g.nodes.push(node);session.document.positions[id]={x:r.x,y:r.y};
     }
     if(origin&&draft.from&&g.type!=="sequence"){
       const edgeId="e"+g.edges.length;
@@ -920,7 +783,7 @@ function positionDrawingControls(){
     }
   }
   if(map&&(inline?.kind==="edge"||inline?.kind==="message")){
-    const points=inline.kind==="message"?messagePath(inline,map):geometry.diagramPaths(graph,map,state.routes).get(inline.id);
+    const points=inline.kind==="message"?messagePath(inline,map):geometry.diagramPaths(graph,map,session.document.routes).get(inline.id);
     if(points){
       const p=midpoint(points),w=Math.min(sw,Math.max(160,Math.min(360,sw-16)));
       input.style.width=w+"px";
@@ -947,7 +810,7 @@ function positionDrawingControls(){
   removeButton.hidden=!selected;
   toggle.hidden=!selected||!edge||graph.type==="sequence";
   if(!toggle.hidden&&selection){
-    const straight=state.routes[selection.id]?.mode==="straight";
+    const straight=session.document.routes[selection.id]?.mode==="straight";
     const action=straight?"接続経路を直交に切替":"接続経路を直線に切替";
     toggle.title=action;toggle.setAttribute("aria-label",action);toggle.setAttribute("aria-pressed",String(straight));
     $("routeIcon").setAttribute("d",straight?"M3 19 21 5":"M3 19h9V5h9");
@@ -1059,14 +922,14 @@ function duplicate(){
   if(!original||!r||["start","end"].includes(original.kind))return;
   edit(g=>{
     const id=newId(g,original.kind);g.nodes.push({...structuredClone(original),id});
-    state.positions[id]={x:snap(r.x+(g.type==="sequence"?r.w+60:40)),y:g.type==="sequence"?40:snap(r.y+40),w:r.w,h:r.h};selection={kind:"node",id};
+    session.document.positions[id]={x:snap(r.x+(g.type==="sequence"?r.w+60:40)),y:g.type==="sequence"?40:snap(r.y+40),w:r.w,h:r.h};selection={kind:"node",id};
   });
 }
 $("duplicate").addEventListener("click", duplicate, {signal: bindings.signal});
 canvas.addEventListener("dragover",e=>{if(graph&&e.dataTransfer?.types.includes("application/x-sadamaru-shape")){e.preventDefault();e.dataTransfer.dropEffect="copy";}}, {signal: bindings.signal});
 canvas.addEventListener("drop",e=>{if(!graph||!e.dataTransfer)return;const kind=e.dataTransfer.getData("application/x-sadamaru-shape");if(Object.hasOwn(NODE_NAMES[graph.type],kind)){e.preventDefault();addNode(kind,point(e));}}, {signal: bindings.signal});
 $("remove").addEventListener("click", remove, {signal: bindings.signal});
-$("reset").addEventListener("click", ()=>{flush();if(!graph)return;const before=snapshot();state.positions=Object.create(null);state.labels=Object.create(null);state.routes=Object.create(null);view={x:0,y:0,scale:1};remember(before);render();controls();persist();}, {signal: bindings.signal});
+$("reset").addEventListener("click", ()=>{session.flush();if(!graph)return;const before=session.snapshot();session.document.positions=Object.create(null);session.document.labels=Object.create(null);session.document.routes=Object.create(null);view={x:0,y:0,scale:1};session.remember(before);render();controls();session.persist();}, {signal: bindings.signal});
 /** @brief Edit text directly on the drawing.
  * @param [in] kind Selection kind.
  * @param [in] id Selected ID.
@@ -1083,7 +946,7 @@ function startInline(kind: Selection["kind"],id: string,members=false){
     if(!rect)return;
     reveal(rect);
   }else{
-    const points=geometry.diagramPaths(graph,rectangles(),state.routes).get(id);
+    const points=geometry.diagramPaths(graph,rectangles(),session.document.routes).get(id);
     if(!points?.length)return;
     const p=midpoint(points);
     reveal({x:p.x,y:p.y,w:0,h:0});
@@ -1201,20 +1064,20 @@ function hitPort(p: Point): PortHit | null{
  * @param [in] id Edge ID.
  * @param [in] change Route fields.
  */
-function setRoute(id: string,change: Partial<RouteGeometry>){state.routes[id]={mode:"orthogonal",...state.routes[id],...change};}
+function setRoute(id: string,change: Partial<RouteGeometry>){session.document.routes[id]={mode:"orthogonal",...session.document.routes[id],...change};}
 $("routeToggle").addEventListener("click", ()=>{
   if(sourceOnly){status("status","接続経路の設定はJSONに保存してください。",true);return;}
   if(selection?.kind!=="edge"||!graph||graph.type==="sequence"||mode!=="diagram"||drag||inline)return;
-  const before=snapshot(),next=state.routes[selection.id]?.mode==="straight"?"orthogonal":"straight";
+  const before=session.snapshot(),next=session.document.routes[selection.id]?.mode==="straight"?"orthogonal":"straight";
   setRoute(selection.id,{mode:next,points:[]});
-  remember(before);render();controls();persist();canvas.focus({preventScroll:true});
+  session.remember(before);render();controls();session.persist();canvas.focus({preventScroll:true});
 }, {signal: bindings.signal});
 /** @brief Switch editing surfaces without replacing or translating the document.
  * @param [in] next Target mode.
  */
 function setMode(next: typeof mode){
   if(drag)return;
-  finishInline(true);flush();
+  finishInline(true);session.flush();
   if(next==="table"&&graph?.type!=="state")return;
   mode=next;
   const diagram=mode==="diagram";
@@ -1225,7 +1088,7 @@ function setMode(next: typeof mode){
   if(diagram){
     render();viewport();
   }else if(mode==="mermaid"){
-    official.render(state.source);
+    official.render(session.document.source);
   }else{
     renderTransitionTable();
   }
@@ -1253,7 +1116,7 @@ function beginPinch(event: PointerEvent){
   if(drag){
     const pending=drag;drag=null;lastTap=null;
     if(pending.kind!=="pan"&&pending.moved){
-      state=project(JSON.parse(pending.before));rebuild();
+      session.rollback(pending.before);rebuild();
     }
   }
   finishInline(true);
@@ -1295,13 +1158,13 @@ canvas.addEventListener("pointerdown",e=>{
   if(e.button!==0||beginPinch(e)||drag)return;
   const target=e.target;
   if (!(target instanceof SVGElement || target instanceof HTMLElement)) return;
-  finishInline(true);flush();if(!graph)return;
+  finishInline(true);session.flush();if(!graph)return;
   canvas.focus({preventScroll:true});
   const matrix=canvas.getScreenCTM()!.inverse(),p=point(e,matrix);
   const port=target.closest<SVGElement>("[data-port]"),node=target.closest<SVGElement>("[data-node]")?.dataset.node,edge=target.closest<SVGElement>("[data-edge]")?.dataset.edge,label=target.closest<SVGElement>("[data-label]")?.dataset.label;
   const resize=target.closest<SVGElement>("[data-resize]")?.dataset.resize,bend=target.closest<SVGElement>("[data-bend]"),insert=target.closest<SVGElement>("[data-insert-bend]");
   const endpoint=target.closest<SVGElement>("[data-reconnect]");
-  const before=snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
+  const before=session.snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
   if(sourceOnly&&(resize||bend||insert)){
     status("status","手動の配置・経路はJSONで保存できます。",true);
     return;
@@ -1310,17 +1173,17 @@ canvas.addEventListener("pointerdown",e=>{
     lastTap=null;
     const id=bend.dataset.bend;
     if (!id) return;
-    const points=[...(state.routes[id]?.points??[])],corner=geometry.diagramPaths(graph,rectangles(),state.routes).get(id)?.[Number(bend.dataset.index)];
+    const points=[...(session.document.routes[id]?.points??[])],corner=geometry.diagramPaths(graph,rectangles(),session.document.routes).get(id)?.[Number(bend.dataset.index)];
     const index=points.findIndex(p=>p.x===corner?.x&&p.y===corner?.y);
     if(index>=0){
-      points.splice(index,1);setRoute(id,{points});remember(before);render();persist();
+      points.splice(index,1);setRoute(id,{points});session.remember(before);render();session.persist();
     }
     return;
   }
   if(endpoint){
     const id=endpoint.dataset.reconnect,side=endpoint.dataset.side;
     if (!id || (side!=="from" && side!=="to")) return;
-    const points=geometry.diagramPaths(graph,rectangles(),state.routes).get(id);
+    const points=geometry.diagramPaths(graph,rectangles(),session.document.routes).get(id);
     if(!points)return;
     drag={...common,kind:"reconnect",id,side,anchor:side==="from"?points.at(-1)!:points[0],end:p};
   }else if(port?.dataset.port && port.dataset.portId){
@@ -1333,14 +1196,14 @@ canvas.addEventListener("pointerdown",e=>{
     if (!id) return;
     const relation=graph.edges.find(x=>x.id===id),map=rectangles();
     if(!relation)return;
-    const path=geometry.diagramPaths(graph,map,state.routes).get(id),index=Number((bend??insert)?.dataset.index),original=state.routes[id];
+    const path=geometry.diagramPaths(graph,map,session.document.routes).get(id),index=Number((bend??insert)?.dataset.index),original=session.document.routes[id];
     if(!path?.[index])return;
     drag={...common,kind:"bend",id,index,path,segment:!!insert,original,
       fromPort:nearestPort(map.get(relation.from)!,path[0]),toPort:nearestPort(map.get(relation.to)!,path.at(-1)!)};
   }else if(node||edge){
     const id=(node??edge)!,kind=node?"node":"edge";selection={kind,id};
     if(node||label){
-      const origin=node?rectangles().get(node):state.labels[id]??{x:0,y:0};
+      const origin=node?rectangles().get(node):session.document.labels[id]??{x:0,y:0};
       if(!origin)return;
       drag={...common,kind:node?"node":"label",id,origin:{x:origin.x,y:origin.y},members:!!target.closest<SVGElement>("[data-class-members]")};
     }else{
@@ -1372,23 +1235,23 @@ canvas.addEventListener("pointermove",e=>{
   }
   if(drag.kind==="node"){
     const x=clamp(snap(drag.origin.x+dx)),y=graph.type==="sequence"?40:clamp(snap(drag.origin.y+dy));
-    const previous=state.positions[drag.id]??drag.origin;
+    const previous=session.document.positions[drag.id]??drag.origin;
     if(previous.x===x&&previous.y===y)return;
-    state.positions[drag.id]={...state.positions[drag.id],x,y};
+    session.document.positions[drag.id]={...session.document.positions[drag.id],x,y};
   }else if(drag.kind==="resize"){
     const r=drag.origin,min=size(r.node,graph.type),left=drag.corner.includes("w"),top=drag.corner.includes("n");
     const w=Math.min(4000,Math.max(min.w,snap(r.w+(left?-dx:dx)))),h=Math.min(4000,Math.max(min.h,snap(r.h+(top?-dy:dy))));
-    const x=clamp(left?r.x+r.w-w:r.x),y=clamp(top?r.y+r.h-h:r.y),previous=state.positions[drag.id]??r;
+    const x=clamp(left?r.x+r.w-w:r.x),y=clamp(top?r.y+r.h-h:r.y),previous=session.document.positions[drag.id]??r;
     if(previous.x===x&&previous.y===y&&previous.w===w&&previous.h===h)return;
-    state.positions[drag.id]={x,y,w,h};
+    session.document.positions[drag.id]={x,y,w,h};
   }else if(drag.kind==="bend"){
     const orthogonal=drag.original?.mode!=="straight";
     const path=moveRouteHandle(drag.path,drag.index,drag.segment,dx,dy,orthogonal);
     if(path===drag.path||JSON.stringify(path)===JSON.stringify(drag.path)){
       if(drag.original){
-        state.routes[drag.id]=drag.original;
+        session.document.routes[drag.id]=drag.original;
       }else{
-        delete state.routes[drag.id];
+        delete session.document.routes[drag.id];
       }
     }else{
       const points=path.slice(1,-1);
@@ -1396,7 +1259,7 @@ canvas.addEventListener("pointermove",e=>{
       setRoute(drag.id,{fromPort:drag.fromPort,toPort:drag.toPort,points});
     }
   }else{
-    state.labels[drag.id]={x:clamp(drag.origin.x+dx),y:clamp(drag.origin.y+dy)};
+    session.document.labels[drag.id]={x:clamp(drag.origin.x+dx),y:clamp(drag.origin.y+dy)};
   }
   scheduleDragPaint();
 }, {signal: bindings.signal});
@@ -1415,7 +1278,7 @@ canvas.addEventListener("pointerup",e=>{
   }else if(d.kind==="pan"){lastTap=null;viewport();controls();}
   else if(d.moved){
     lastTap=null;render();
-    if(d.kind!=="edge"&&(!sourceOnly||!["node","resize","label","bend"].includes(d.kind))){remember(d.before);persist();}
+    if(d.kind!=="edge"&&(!sourceOnly||!["node","resize","label","bend"].includes(d.kind))){session.remember(d.before);session.persist();}
     controls();
   }else if(["node","edge","label","bend","reconnect"].includes(d.kind)){
     const now=performance.now(),kind=d.kind==="node"?"node":"edge",members=d.kind==="node"&&d.members;
@@ -1436,7 +1299,7 @@ for(const type of ["pointercancel","lostpointercapture"] as const){canvas.addEve
   const d=drag;drag=null;lastTap=null;
   if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
   if(d.kind==="pan"){view=d.view;render();}
-  else if(d.before){state=project(JSON.parse(d.before));rebuild();}
+  else if(d.before){session.rollback(d.before);rebuild();}
 }, {signal: bindings.signal});}
 canvas.addEventListener("dblclick",e=>{
   const n=(e.target as Element | null)?.closest<SVGElement>("[data-node]")?.dataset.node,k=(e.target as Element | null)?.closest<SVGElement>("[data-edge]")?.dataset.edge;
@@ -1444,9 +1307,9 @@ canvas.addEventListener("dblclick",e=>{
 }, {signal: bindings.signal});
 /** @brief Create a blank diagram after confirming replacement. */
 function newDocument() {
-  flush();
+  session.flush();
   if (confirm("新しい図面を作成しますか？")) {
-    newDrawing(detectType(state.source) ?? "flow");
+    newDrawing(detectType(session.document.source) ?? "flow");
   }
 }
 
@@ -1458,14 +1321,10 @@ async function openDocument(file: File) {
   try {
     const value = await host.readFile(file);
     const next = file.name.toLowerCase().endsWith(".json") ? project(JSON.parse(value)) : project({version: 3, source: value});
-    flush();
+    session.flush();
     if (!confirm("現在の図面を置き換えますか？")) return;
-    const before = snapshot();
-    state = next;
-    lastValidGraph = null;
-    sourceText = next.source;
+    session.replace(next);
     selection = null;
-    remember(before);
     rebuild();
     if (!graph) setMode("mermaid");
   } catch (error) {
@@ -1476,22 +1335,22 @@ async function openDocument(file: File) {
 /** @brief Apply pending edits before requesting the host's standard save. */
 function saveDocument() {
   finishInline(true);
-  flush();
+  session.flush();
   host.save?.();
 }
 
 /** @brief Download the complete diagram including positions and transition notes. */
 function exportJson() {
   finishInline(true);
-  flush();
-  host.exportFile("sadamaru.json", "application/json", JSON.stringify(JSON.parse(snapshot()), null, 2));
+  session.flush();
+  host.exportFile("sadamaru.json", "application/json", JSON.stringify(JSON.parse(session.snapshot()), null, 2));
 }
 
 $("tableCsv").addEventListener("click", ()=>{
-  flush();if(graph?.type!=="state")return;
+  session.flush();if(graph?.type!=="state")return;
   host.exportFile("state-transitions.csv","text/csv;charset=utf-8",transitionCsv(transitionTable(graph),activeTransitionNotes()));
 }, {signal: bindings.signal});
-$("sourceSave").addEventListener("click", ()=>{flush();host.exportFile("sadamaru.mmd","text/plain;charset=utf-8",state.source);}, {signal: bindings.signal});
+$("sourceSave").addEventListener("click", ()=>{session.flush();host.exportFile("sadamaru.mmd","text/plain;charset=utf-8",session.document.source);}, {signal: bindings.signal});
 $("svgSave").addEventListener("click", ()=>{try{host.exportFile("sadamaru.svg","image/svg+xml",exportDrawing().source);}catch(error){status("status",errorText(error),true);}}, {signal: bindings.signal});
 $("pngCopy").addEventListener("click", async()=>{
   if(copying||mode!=="diagram")return;copying=true;controls();
@@ -1528,15 +1387,15 @@ document.addEventListener("keydown",e=>{
   if(e.key==="F2"&&selection){e.preventDefault();startInline(selection.kind,selection.id,e.shiftKey);}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicate();}
   if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();$("pngCopy").click();}
-  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?"redo":"undo");}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if (hosted) {saveDocument();} else {exportJson();}}
-  if(e.key==="Escape"){lastTap=null;if(drag){const d=drag;drag=null;if(d.kind==="pan"){view=d.view;}else if(d.before){state=project(JSON.parse(d.before));rebuild();}if(canvas.hasPointerCapture(d.pointer)){canvas.releasePointerCapture(d.pointer);}}selection=null;render();controls();}
+  if(e.key==="Escape"){lastTap=null;if(drag){const d=drag;drag=null;if(d.kind==="pan"){view=d.view;}else if(d.before){session.rollback(d.before);rebuild();}if(canvas.hasPointerCapture(d.pointer)){canvas.releasePointerCapture(d.pointer);}}selection=null;render();controls();}
 },{signal:bindings.signal});
 /** @brief Index active annotations by their stable state/event identity.
  * @return Active note texts.
  */
 function activeTransitionNotes(){
-  return new Map((state.transitionNotes??[]).filter(n=>!n.detached).map(n=>[JSON.stringify([n.from,n.event]),n.text]));
+  return new Map((session.document.transitionNotes??[]).filter(n=>!n.detached).map(n=>[JSON.stringify([n.from,n.event]),n.text]));
 }
 /** @brief Commit one validated table note using the working project's existing history.
  * @param [in] target Cell or detached annotation.
@@ -1544,16 +1403,7 @@ function activeTransitionNotes(){
  * @param [in] revision Project snapshot when editing began.
  */
 function saveTableNote(target: NoteTarget, text: string, revision: string) {
-  const before = snapshot();
-  if (revision !== before) throw Error("図面が更新されました。補足を開き直してください。");
-  const notes = updateTransitionNote(state.transitionNotes ?? [], target, text);
-  if (notes.length) {
-    state.transitionNotes = notes;
-  } else {
-    delete state.transitionNotes;
-  }
-  remember(before);
-  persist();
+  session.saveNote(target,text,revision);
   controls();
   renderTransitionTable();
 }
@@ -1563,8 +1413,8 @@ function renderTransitionTable() {
   if (graph?.type !== "state") return;
   transitionRoot.render(createElement(TransitionWorkspace, {
     table: transitionTable(graph),
-    notes: state.transitionNotes ?? [],
-    revision: snapshot(),
+    notes: session.document.transitionNotes ?? [],
+    revision: session.snapshot(),
     readOnly: sourceOnly,
     save: saveTableNote,
   }));
@@ -1615,30 +1465,18 @@ $("shortcutHelp").addEventListener("click", ()=>{closeMenus();$("helpDialog").sh
 $("closeHelp").addEventListener("click", ()=>$("helpDialog").close(), {signal: bindings.signal});
 /** @brief Apply an authoritative project without echoing it back to the host. */
 function loadProject(text: string){
-  const next=project(JSON.parse(text));
-  if(hosted&&acknowledged&&(sourceText!==state.source||inline||drag?.moved)){
-    throw Error("まだ確定していない入力があります。");
-  }
-  loadingProject=true;
-  try{
-    awaitingFile=false;
-    acknowledged=text;
-    state=next;
-    sent=snapshot();
-    lastValidGraph=null;
-    sourceText=state.source;
+  session.load(text,!!(inline||drag?.moved),()=>{
     selection=null;
     if(drag&&canvas.hasPointerCapture(drag.pointer)){
       const {pointer}=drag;drag=null;canvas.releasePointerCapture(pointer);
     }else{drag=null;}
     rebuild();
     if(!graph){setMode("mermaid");}
-  }finally{loadingProject=false;}
+  });
 }
 if(sourceOnly){
   status("status","Mermaidファイルには配置・経路・補足を保存できません。必要な場合はJSONを書き出してください。");
 }
-sourceText=state.source;
 host.start({
   load:loadProject,
   status:(message,error=false)=>status("status",message,error),
@@ -1671,21 +1509,21 @@ const observer=new ResizeObserver(()=>{
 });
 observer.observe(surface);
 window.addEventListener("pagehide",()=>{
-  if(!hosted){finishInline(true);flush();}
+  if(!hosted){finishInline(true);session.flush();}
 },{signal:bindings.signal,capture:true});
 return {
   selectMode: setMode,
-  changeSource,
+  changeSource: value => session.changeSource(value),
   newDocument,
   openDocument,
   saveDocument,
   exportJson,
-  undo: () => restore(undo, redo),
-  redo: () => restore(redo, undo),
+  undo: () => restore("undo"),
+  redo: () => restore("redo"),
   dispose() {
     bindings.abort();observer.disconnect();host.dispose();
     transitionRoot.unmount();
-    if (timer !== null) clearTimeout(timer);
+    session.dispose();
     cancelAnimationFrame(dragFrame);
     document.documentElement.style.removeProperty("--visible-height");
   },
