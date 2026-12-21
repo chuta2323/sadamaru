@@ -2,9 +2,9 @@
 import {NODE_TYPES, type Graph} from '../domain/model.ts';
 
 export interface PendingNode {kind:"draft";from:string|null;nodeKind:string;op:string}
-export interface PendingMessage {kind:"message";from:string;to:string;op:string}
-export interface InputSelection {kind:"node"|"edge";id:string}
-export type InputTarget = (PendingNode|PendingMessage|InputSelection)&{members?:boolean};
+interface PendingMessage {kind:"message";from:string;to:string;op:string}
+interface InputSelection {kind:"node"|"edge";id:string}
+type InputTarget = (PendingNode|PendingMessage|InputSelection)&{members?:boolean};
 
 interface InputActions {
   edit(change:(graph:Graph)=>void):boolean;

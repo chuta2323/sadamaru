@@ -2,7 +2,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const vscode = require('vscode');
-const {chromium} = require('playwright');
+const {chromium} = require('@playwright/test');
 const {setTimeout: delay} = require('node:timers/promises');
 const {replaceProject, fileFormat, readProject} = require('../extension/extension.cjs');
 

@@ -13,7 +13,7 @@ export interface TableView {
 }
 
 export type StatusKind = "status" | "codeStatus" | "previewStatus";
-export type StatusMessages = Record<StatusKind,{text:string;error:boolean}>;
+type StatusMessages = Record<StatusKind,{text:string;error:boolean}>;
 
 export interface ContextActions {
   well: boolean;

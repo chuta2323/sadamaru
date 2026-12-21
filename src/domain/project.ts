@@ -6,7 +6,7 @@ export const MAX_SOURCE = 100_000;
 export const MAX_COORD = 12_000;
 
 /** @brief A persisted coordinate, optionally with a size and additional metadata. */
-export interface SavedPosition extends Point {
+interface SavedPosition extends Point {
   w?: number;
   h?: number;
   [key: string]: unknown;

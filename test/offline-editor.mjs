@@ -1,7 +1,7 @@
 /** @file offline-editor.test.mjs @brief Verify independent workspaces, offline official rendering and data preservation. */
 import assert from "node:assert/strict";
 import manifest from "../package.json" with {type: "json"};
-import {chromium} from "playwright";
+import {chromium} from "@playwright/test";
 import {size,route,autoLayout,shareRoute,flowLines} from "../src/domain/layout.ts";
 
 // Pure geometry regression checks run before the browser starts.
