@@ -249,8 +249,9 @@ canvas.addEventListener("pointerup",e=>{
     if(d.kind!=="edge"&&(!sourceOnly||!["node","resize","label","bend"].includes(d.kind))){session.remember(d.before);session.persist();}
     ui.controls();
   }else if(["node","edge","label","bend","reconnect"].includes(d.kind)){
-    const now=performance.now(),kind=d.kind==="node"?"node":"edge",members=d.kind==="node"&&d.members;
-    const same=lastTap?.id===d.id&&lastTap.kind===kind&&lastTap.members===members&&now-lastTap.time<420;
+    // Compare input arrival times so rendering and delayed handlers cannot extend the tap interval.
+    const now=e.timeStamp,kind=d.kind==="node"?"node":"edge",members=d.kind==="node"&&d.members;
+    const same=lastTap?.id===d.id&&lastTap.kind===kind&&lastTap.members===members&&now>=lastTap.time&&now-lastTap.time<420;
     const nearby=same&&lastTap&&Math.hypot(lastTap.x-e.clientX,lastTap.y-e.clientY)<=12;
     if(nearby){
       lastTap=null;ui.startInline(kind,d.id,members);
