@@ -1,13 +1,16 @@
 /** @file @brief Mermaid source editing, direct manipulation, persistence and export. */
 import {TYPES,NODE_TYPES,EDGE_TYPES,parse,newId,detectType,transitionTable,transitionCsv} from "../domain/model.ts";
-import {snap,size,route,midpoint,ports,nearestPort,nextNodePosition,moveRouteHandle} from "../domain/layout.ts";
+import {snap,size,route,midpoint,ports,nearestPort,nextNodePosition} from "../domain/layout.ts";
 import {EditorSession, emptyProject} from "../application/editor-session.ts";
 import {MAX_SOURCE, MAX_COORD, readProject as project} from "../domain/project.ts";
 import {createDiagramGeometry, sequenceRows} from "./diagram-geometry.ts";
-import {drawGraph, svg, nodeGraphic, edgeAppearance} from "./diagram-svg.ts";
+import {drawGraph, svg} from "./diagram-svg.ts";
+import {createDrawingPainter} from "./drawing-painter.ts";
+import {bindPointerGestures, screenPoint, clamp, setRoute} from "./pointer-gestures.ts";
 import {createPreview} from "./mermaid-preview.ts";
-import type {DiagramType, DiagramEdge, Graph} from '../domain/model.ts';
-import type {Point, Rectangle, RouteGeometry} from '../domain/layout.ts';
+import type {DiagramType, Graph} from '../domain/model.ts';
+import type {Point, Rectangle} from '../domain/layout.ts';
+import type {View, Draft, Message, Inline, PortHit} from './interaction-types.ts';
 import type {PlacedNode} from './diagram-geometry.ts';
 import type {Selection} from './diagram-svg.ts';
 import type {NoteTarget} from '../application/transition-notes.ts';
@@ -15,33 +18,6 @@ import type {EditorHost} from '../platform/types.ts';
 
 import {initialContext, type ContextActions, type TableView, type WorkspaceCommands, type WorkspaceMenu, type WorkspaceMode, type WorkspaceView} from '../application/workspace-view.ts';
 
-/** @brief SVG viewport in drawing units. */
-interface View extends Point {scale: number}
-/** @brief Pending new node before a graph edit is committed. */
-interface Draft {kind: 'draft'; from: string | null; nodeKind: string; op: string; rect: PlacedNode}
-/** @brief Pending sequence message. */
-interface Message {kind: 'message'; from: string; to: string; op: string}
-/** @brief The three inline input paths supported by the editor. */
-type Inline = (Draft | Message | Selection) & {members?: boolean};
-/** @brief Drawing state shared by all pointer gestures. */
-interface Gesture {pointer: number; start: Point; matrix: DOMMatrix; before: string; moved: boolean}
-/** @brief Drag state, discriminated by the interaction that created it. */
-type Drag = Gesture & (
-  {kind: 'pan'; view: View; clientX: number; clientY: number} |
-  {kind: 'connect'; id: string; port: string; end: Point} |
-  {kind: 'reconnect'; id: string; side: 'from' | 'to'; anchor: Point; end: Point} |
-  {kind: 'resize'; id: string; corner: string; origin: PlacedNode} |
-  {kind: 'bend'; id: string; index: number; path: Point[]; segment: boolean; original?: RouteGeometry; fromPort: string; toPort: string} |
-  {kind: 'node'; id: string; origin: Point; members: boolean; graphic?: SVGGElement; paintOrigin?: Point; incident?: {edge: DiagramEdge; lines: NodeListOf<SVGPolylineElement>; points: Point[]}[]} |
-  {kind: 'label'; id: string; origin: Point; members: boolean; labelGraphic?: SVGGElement; labelPaintOrigin?: Point} |
-  {kind: 'edge'; id: string}
-);
-/** @brief Last tap candidate for touch double-tap editing. */
-type Tap = Point & Selection & {members: boolean; time: number};
-/** @brief Two-finger zoom anchor. */
-type Pinch = Point & {ids: number[]; scale: number; distance: number};
-/** @brief Typed port attachment. */
-interface PortHit {id: string; port: string}
 /** @brief SVG image and its unscaled drawing dimensions. */
 interface Drawing {source: string; w: number; h: number}
 
@@ -110,15 +86,12 @@ function $(id: string): HTMLElement | SVGElement {
 }
 const surface=$("surface");
 const session = new EditorSession(host, {refresh:rebuild, changed:notifyView, sourceError:message=>status("codeStatus",message,true), editError:error=>status("status",errorText(error),true)});
-let graph: Graph | null = null, selection: Selection | null = null, drag: Drag | null = null;
-let copying = false, lastTap: Tap | null = null;
+let graph: Graph | null = null, selection: Selection | null = null;
+let copying = false;
 let view: View = {x:0,y:0,scale:1};
 let inline: Inline | null = null, mode: WorkspaceMode = "diagram", edgeOp = "-->";
 let lastFlowKind: string | null = null;
-const touches=new Map<number, Point>();
-let pinch: Pinch | null = null;
 const geometry = createDiagramGeometry();
-let dragFrame=0,dragPreview: SVGPolylineElement | null = null;
 let menu: WorkspaceMenu | null = null, contextActions = initialContext, tableView: TableView | null = null;
 const official=createPreview($("official"),$("previewStatus"),bindings.signal);
 /** @brief Set a status message without interpreting user markup.
@@ -141,7 +114,7 @@ function notifyView() {
 
 /** @brief Restore history and clear transient selection. */
 function restore(direction: "undo" | "redo"){
-  session.restore(direction,()=>finishInline(true),()=>{lastTap=null;selection=null;});
+  session.restore(direction,()=>finishInline(true),()=>{pointer.clearTap();selection=null;});
 }
 /** @brief Retrieve the current diagram bounds through the shared geometry cache. */
 function rectangles() {
@@ -171,92 +144,15 @@ function viewport(){
   $("zoom").textContent=Math.round(view.scale*100)+"%";
   positionDrawingControls();
 }
-/** @brief Redraw the diagram without changing its viewport. */
-function render(){
-  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
-  dragPreview=null;
-  if(!graph||mode!=="diagram"){positionDrawingControls();return;}
-  draw(canvas,true);
-  if(drag?.kind==="node"&&graph.type!=="sequence"){
-    const map=rectangles(),paths=geometry.diagramPaths(graph,map,session.document.routes);
-    drag.graphic=canvas.querySelector<SVGGElement>('[data-node="'+CSS.escape(drag.id)+'"]') ?? undefined;
-    drag.paintOrigin=map.get(drag.id);
-    drag.incident=[];
-    for(const edge of graph.edges){
-      if(edge.from!==drag.id&&edge.to!==drag.id)continue;
-      const lines=canvas.querySelectorAll<SVGPolylineElement>('.edge[data-edge="'+edge.id+'"] polyline');
-      const points = paths.get(edge.id);
-      if (points) {
-        drag.incident.push({edge, lines, points});
-      }
-    }
-  }
-  if(drag?.kind==="label"){
-    drag.labelGraphic=canvas.querySelector<SVGGElement>('[data-label="'+drag.id+'"]') ?? undefined;
-    drag.labelPaintOrigin=session.document.labels[drag.id]??{x:0,y:0};
-  }
-  if(inline?.kind==="message"){
-    const points=messagePath(inline);
-    if(points){
-      canvas.append(svg("polyline",{points:points.map(p=>p.x+","+p.y).join(" "),...edgeAppearance(inline.op,"","#f97316"),opacity:.65,"pointer-events":"none","data-message-draft":"true"}));
-    }
-  }
-  if(inline?.kind==="draft"){
-    const r=inline.rect,ghost=svg("g",{"data-draft":"true",opacity:.65,"pointer-events":"none"});
-    const map=rectangles(),origin=map.get(inline.from ?? "");
-    if(origin){
-      const points=route(inline.nodeKind==="start"?r:origin,inline.nodeKind==="start"?origin:r,graph.type==="sequence",graph.edges.length,{},[...map.values()],geometry.diagramPaths(graph,map,session.document.routes).values()).map(p=>p.x+","+p.y).join(" ");
-      ghost.append(svg("polyline",{points,...edgeAppearance(inline.op,"","#f97316")}));
-    }
-    ghost.append(nodeGraphic({...r,node:{...r.node,label:""}},false,graph.type,selection));canvas.append(ghost);
-  }
-  viewport();
-  if((drag?.kind==="connect"||drag?.kind==="reconnect")&&drag.end){
-    const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
-    if(p){
-      dragPreview=svg("polyline",{points:p.x+","+p.y+" "+drag.end.x+","+drag.end.y,fill:"none",stroke:"#f97316","stroke-width":1.6,"stroke-dasharray":"5 3","pointer-events":"none"});
-      canvas.append(dragPreview);
-    }
-  }
-}
-/** @brief Coalesce pointer-driven updates into one paint per animation frame. */
-function scheduleDragPaint(){
-  if(dragFrame)return;
-  dragFrame=requestAnimationFrame(()=>{
-    dragFrame=0;
-    if(!drag)return;
-    if(drag.kind==="pan"){
-      viewport();
-    }else if(dragPreview&&(drag.kind==="connect"||drag.kind==="reconnect")){
-      const r=rectangles().get(drag.id),p=drag.kind==="reconnect"?drag.anchor:r&&ports(r)[drag.port];
-      if(p){dragPreview.setAttribute("points",p.x+","+p.y+" "+drag.end.x+","+drag.end.y);}
-    }else if(drag.kind==="node"&&drag.graphic&&drag.paintOrigin&&drag.incident){
-      const p=session.document.positions[drag.id],dx=p.x-drag.paintOrigin.x,dy=p.y-drag.paintOrigin.y;
-      drag.graphic.setAttribute("transform","translate("+dx+" "+dy+")");
-      // Preview attached endpoints. Resolve obstacles and final label positions on release.
-      const {id} = drag;
-      for(const {edge,lines,points} of drag.incident){
-        const coords=points.map((point,i)=>{
-          const move=(i===0&&edge.from===id)||(i===points.length-1&&edge.to===id);
-          return move?(point.x+dx)+","+(point.y+dy):point.x+","+point.y;
-        }).join(" ");
-        for(const line of lines){line.setAttribute("points",coords);}
-      }
-    }else if(drag.kind==="label"&&drag.labelGraphic&&drag.labelPaintOrigin){
-      const p=session.document.labels[drag.id],origin=drag.labelPaintOrigin;
-      drag.labelGraphic.setAttribute("transform","translate("+(p.x-origin.x)+" "+(p.y-origin.y)+")");
-    }else{
-      render();
-    }
-  });
-}
+const painter=createDrawingPainter(canvas,geometry,()=>({graph,document:session.document,selection,inline,drag:pointer.drag,mode}),viewport,positionDrawingControls,messagePath);
+function render(){painter.render();}
 /** @brief Zoom around a local viewport coordinate.
  * @param [in] scale Requested zoom.
  * @param [in] x Screen x.
  * @param [in] y Screen y.
  */
 function zoomAt(scale: number,x=surface.clientWidth/2,y=surface.clientHeight/2){
-  if(!graph||drag)return;
+  if(!graph||pointer.drag)return;
   const next=Math.max(.25,Math.min(4,scale));
   view.x+=x/view.scale-x/next;view.y+=y/view.scale-y/next;view.scale=next;viewport();
 }
@@ -284,7 +180,7 @@ function rebuild(parsed: Graph | null = null,parseError: unknown = null){
     canvas.removeAttribute("hidden");render();
     status("codeStatus","双方向同期 · 基本構文");
   }catch(error){
-    graph=null;selection=null;drag=null;lastTap=null;
+    graph=null;selection=null;pointer.reset();pointer.clearTap();
     canvas.replaceChildren();
     status("codeStatus",errorText(error)+" コードは保持されます。",true);
   }
@@ -336,24 +232,11 @@ function reconnect(id: string,side: "from" | "to",hit: PortHit){
     if (!relation) return;
     relation.from=from;relation.to=to;
     if(g.type!=="sequence"){
-      setRoute(id,{[key]:hit.port,points:[]});
+      setRoute(session.document,id,{[key]:hit.port,points:[]});
     }
     selection={kind:"edge",id};
   });
 }
-/** @brief Convert a screen pointer to SVG coordinates.
- * @param [in] event Pointer event.
- * @param [in] matrix Screen-to-document transform.
- * @return SVG point.
- */
-function point(event: Pick<MouseEvent,"clientX" | "clientY">,matrix=canvas.getScreenCTM()!.inverse()){
-  const p=canvas.createSVGPoint();p.x=event.clientX;p.y=event.clientY;return p.matrixTransform(matrix);
-}
-/** @brief Clamp document coordinates for safe rendering and import.
- * @param [in] value Coordinate.
- * @return Bounded coordinate.
- */
-function clamp(value: number){return Math.max(-MAX_COORD,Math.min(MAX_COORD,value));}
 /** @brief Select a diagram element and refresh its affordances.
  * @param [in] kind Selection kind.
  * @param [in] id Selected element.
@@ -402,7 +285,7 @@ async function png(drawing: Drawing): Promise<Blob>{
 }
 /** @brief Confirm replacement when switching diagram family. */
 function changeType(type: DiagramType){
-  if(drag)return;
+  if(pointer.drag)return;
   finishInline(true);session.flush();
   if(!Object.hasOwn(TYPES,type)||detectType(session.document.source)===type)return;
   if(!confirm("図種を変更して新規作成しますか？"))return;
@@ -487,7 +370,7 @@ function reveal(r: Rectangle){
  * @param [in] kind Optional initial shape.
  */
 function startDraft(from: string | null = null,kind: string | null = null){
-  if(mode!=="diagram"||!graph||drag||inline)return;
+  if(mode!=="diagram"||!graph||pointer.drag||inline)return;
   const origin=graph.nodes.find(n=>n.id===from);
   if(from&&!origin)return;
   if(origin?.kind==="end"){status("status","終了状態からは接続できません。",true);return;}
@@ -513,7 +396,7 @@ function startDraft(from: string | null = null,kind: string | null = null){
  * @param [in] reverse Cycle backward.
  */
 function cycleDraft(reverse: boolean){
-  if(!graph||mode!=="diagram"||drag||pinch||inline?.kind==="edge")return;
+  if(!graph||mode!=="diagram"||pointer.drag||pointer.pinch||inline?.kind==="edge")return;
   const draft=inline?.kind==="draft"?inline:null;
   const node=selection?.kind==="node"?graph.nodes.find(n=>n.id===selection?.id):null;
   const kinds=draftKinds(draft?.from??null,draft?null:node?.id);
@@ -689,7 +572,7 @@ function branchSource(id: string){
  * @param [in] branch Add a sibling instead of a successor.
  */
 function continueDrawing(branch=false){
-  if(mode!=="diagram"||!graph||drag||inline?.members)return;
+  if(mode!=="diagram"||!graph||pointer.drag||inline?.members)return;
   if(graph.type==="sequence"&&branch){
     if(finishInline(true,true)){startDraft(null);}
     return;
@@ -780,13 +663,13 @@ function positionDrawingControls(){
   const empty=!graph.nodes.length&&!draft;
   const x=rect?(rect.x+rect.w-view.x)*view.scale:sw/2;
   const y=rect?(rect.y+rect.h/2-view.y)*view.scale:sh/2;
-  const wellVisible=!(!!drag||!!pinch||(!rect&&!empty)||rect?.node.kind==="end"||(["edge","message"].includes(inline?.kind ?? "")||Boolean(inline?.members))||x<0||x>sw||y<0||y>sh);
+  const wellVisible=!(!!pointer.drag||!!pointer.pinch||(!rect&&!empty)||rect?.node.kind==="end"||(["edge","message"].includes(inline?.kind ?? "")||Boolean(inline?.members))||x<0||x>sw||y<0||y>sh);
   if(wellVisible){
     const w=well.offsetWidth,h=well.offsetHeight;
     well.style.left=Math.max(0,Math.min(sw-w,rect?x+8:x-w/2))+"px";
     well.style.top=Math.max(0,Math.min(sh-h,y-h/2))+"px";
   }
-  const selected=!!selection&&!drag&&!pinch&&!inline,edge=selection?.kind==="edge";
+  const selected=!!selection&&!pointer.drag&&!pointer.pinch&&!inline,edge=selection?.kind==="edge";
   setContext({
     well:wellVisible,
     duplicate:selected&&!edge&&!(["start","end"].includes(rect?.node.kind??"")),
@@ -820,8 +703,8 @@ function chooseEdgeOp(op: string){
  * @param [in] reverse Cycle backward.
  */
 function cycleEdge(reverse: boolean){
-  if(!graph||mode!=="diagram"||drag||pinch)return;
-  lastTap=null;
+  if(!graph||mode!=="diagram"||pointer.drag||pointer.pinch)return;
+  pointer.clearTap();
   const entries=Object.keys(EDGE_NAMES[graph.type]);
   if(entries.length<2)return;
   const draft=inline?.kind==="draft"||inline?.kind==="message"?inline:null;
@@ -855,7 +738,7 @@ function duplicate(){
   });
 }
 canvas.addEventListener("dragover",e=>{if(graph&&e.dataTransfer?.types.includes("application/x-sadamaru-shape")){e.preventDefault();e.dataTransfer.dropEffect="copy";}}, {signal: bindings.signal});
-canvas.addEventListener("drop",e=>{if(!graph||!e.dataTransfer)return;const kind=e.dataTransfer.getData("application/x-sadamaru-shape");if(Object.hasOwn(NODE_NAMES[graph.type],kind)){e.preventDefault();addNode(kind,point(e));}}, {signal: bindings.signal});
+canvas.addEventListener("drop",e=>{if(!graph||!e.dataTransfer)return;const kind=e.dataTransfer.getData("application/x-sadamaru-shape");if(Object.hasOwn(NODE_NAMES[graph.type],kind)){e.preventDefault();addNode(kind,screenPoint(canvas,e));}}, {signal: bindings.signal});
 function resetLayout(){session.flush();if(!graph)return;const before=session.snapshot();session.document.positions=Object.create(null);session.document.labels=Object.create(null);session.document.routes=Object.create(null);view={x:0,y:0,scale:1};session.remember(before);render();controls();session.persist();}
 /** @brief Edit text directly on the drawing.
  * @param [in] kind Selection kind.
@@ -970,40 +853,18 @@ $("inlineText").addEventListener("keydown",event=>{
     event.preventDefault();continueDrawing(event.shiftKey);
   }
 }, {signal: bindings.signal});
-/** @brief Find a connection target near a node.
- * @param [in] p World position.
- * @return Target or null.
- */
-function hitPort(p: Point): PortHit | null{
-  for(const [id,r] of [...rectangles()].reverse()){
-    const port=nearestPort(r,p),q=ports(r)[port];
-    if(Math.hypot(p.x-q.x,p.y-q.y)<=12/view.scale||(p.x>=r.x&&p.x<=r.x+r.w&&p.y>=r.y&&p.y<=r.y+r.h))return {id,port};
-  }
-  if(graph?.type==="sequence"){
-    const map=rectangles(),bottom=Math.max(220,(sequenceRows(graph,map).at(-1) ?? 0)+40);
-    for(const [id,r] of map){
-      if(Math.abs(p.x-r.x-r.w/2)<=12/view.scale&&p.y>=r.y&&p.y<=bottom)return {id,port:"s"};
-    }
-  }
-  return null;
-}
-/** @brief Update a connector's geometry.
- * @param [in] id Edge ID.
- * @param [in] change Route fields.
- */
-function setRoute(id: string,change: Partial<RouteGeometry>){session.document.routes[id]={mode:"orthogonal",...session.document.routes[id],...change};}
 function toggleRoute(){
   if(sourceOnly){status("status","接続経路の設定はJSONに保存してください。",true);return;}
-  if(selection?.kind!=="edge"||!graph||graph.type==="sequence"||mode!=="diagram"||drag||inline)return;
+  if(selection?.kind!=="edge"||!graph||graph.type==="sequence"||mode!=="diagram"||pointer.drag||inline)return;
   const before=session.snapshot(),next=session.document.routes[selection.id]?.mode==="straight"?"orthogonal":"straight";
-  setRoute(selection.id,{mode:next,points:[]});
+  setRoute(session.document,selection.id,{mode:next,points:[]});
   session.remember(before);render();controls();session.persist();canvas.focus({preventScroll:true});
 }
 /** @brief Switch editing surfaces without replacing or translating the document.
  * @param [in] next Target mode.
  */
 function setMode(next: typeof mode){
-  if(drag)return;
+  if(pointer.drag)return;
   finishInline(true);session.flush();
   if(next==="table"&&graph?.type!=="state")return;
   mode=next;
@@ -1018,215 +879,17 @@ function setMode(next: typeof mode){
     renderTransitionTable();
   }
 }
-function resetZoom(){if(!drag){view={x:0,y:0,scale:1};viewport();}}
+function resetZoom(){if(!pointer.drag){view={x:0,y:0,scale:1};viewport();}}
 canvas.addEventListener("wheel",e=>{
   if(!graph)return;
   e.preventDefault();finishInline(true);
   const box=surface.getBoundingClientRect();zoomAt(view.scale*Math.exp(-e.deltaY*.0015),e.clientX-box.left,e.clientY-box.top);
 },{signal: bindings.signal, passive:false});
-/** @brief Begin a touch zoom gesture, rolling back any incomplete geometry drag.
- * @param [in] event Second touch.
- * @retval true Pointer belongs to a multi-touch gesture.
- * @retval false Continue with ordinary single-pointer editing.
- */
-function beginPinch(event: PointerEvent){
-  if(event.pointerType!=="touch")return false;
-  touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
-  if(touches.size<2||!graph)return false;
-  canvas.setPointerCapture(event.pointerId);
-  if(pinch)return true;
-  if(drag){
-    const pending=drag;drag=null;lastTap=null;
-    if(pending.kind!=="pan"&&pending.moved){
-      session.rollback(pending.before);rebuild();
-    }
-  }
-  finishInline(true);
-  const ids=[...touches.keys()].slice(0,2),[a,b]=ids.map(id=>touches.get(id)),box=surface.getBoundingClientRect();
-  if (!a || !b) return false;
-  const x=(a.x+b.x)/2-box.left,y=(a.y+b.y)/2-box.top;
-  pinch={ids,scale:view.scale,distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),x:view.x+x/view.scale,y:view.y+y/view.scale};
-  render();return true;
-}
-/** @brief Update a two-finger zoom around the original world-space midpoint.
- * @param [in] event Moved pointer.
- * @retval true Gesture consumed the pointer event.
- * @retval false Normal drag handling should continue.
- */
-function movePinch(event: PointerEvent){
-  if(!touches.has(event.pointerId))return false;
-  touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
-  if(!pinch)return false;
-  const [a,b]=pinch.ids.map(id=>touches.get(id));
-  if(!a||!b)return true;
-  const box=surface.getBoundingClientRect(),scale=Math.max(.25,Math.min(4,pinch.scale*Math.hypot(a.x-b.x,a.y-b.y)/pinch.distance));
-  view={scale,x:pinch.x-((a.x+b.x)/2-box.left)/scale,y:pinch.y-((a.y+b.y)/2-box.top)/scale};
-  viewport();return true;
-}
-/** @brief Remove a touch pointer and end zoom without creating an undo entry.
- * @param [in] event Ended or canceled pointer.
- * @retval true Pointer ended an active pinch.
- * @retval false No pinch consumed the event.
- */
-function endPinch(event: PointerEvent){
-  touches.delete(event.pointerId);
-  if(!pinch)return false;
-  if(pinch.ids.includes(event.pointerId)){
-    pinch=null;positionDrawingControls();
-  }
-  return true;
-}
-canvas.addEventListener("pointerdown",e=>{
-  if(e.button!==0||beginPinch(e)||drag)return;
-  const target=e.target;
-  if (!(target instanceof SVGElement || target instanceof HTMLElement)) return;
-  finishInline(true);session.flush();if(!graph)return;
-  canvas.focus({preventScroll:true});
-  const matrix=canvas.getScreenCTM()!.inverse(),p=point(e,matrix);
-  const port=target.closest<SVGElement>("[data-port]"),node=target.closest<SVGElement>("[data-node]")?.dataset.node,edge=target.closest<SVGElement>("[data-edge]")?.dataset.edge,label=target.closest<SVGElement>("[data-label]")?.dataset.label;
-  const resize=target.closest<SVGElement>("[data-resize]")?.dataset.resize,bend=target.closest<SVGElement>("[data-bend]"),insert=target.closest<SVGElement>("[data-insert-bend]");
-  const endpoint=target.closest<SVGElement>("[data-reconnect]");
-  const before=session.snapshot(),common={pointer:e.pointerId,start:p,matrix,before,moved:false};
-  if(sourceOnly&&(resize||bend||insert)){
-    status("status","手動の配置・経路はJSONで保存できます。",true);
-    return;
-  }
-  if(bend&&e.altKey){
-    lastTap=null;
-    const id=bend.dataset.bend;
-    if (!id) return;
-    const points=[...(session.document.routes[id]?.points??[])],corner=geometry.diagramPaths(graph,rectangles(),session.document.routes).get(id)?.[Number(bend.dataset.index)];
-    const index=points.findIndex(p=>p.x===corner?.x&&p.y===corner?.y);
-    if(index>=0){
-      points.splice(index,1);setRoute(id,{points});session.remember(before);render();session.persist();
-    }
-    return;
-  }
-  if(endpoint){
-    const id=endpoint.dataset.reconnect,side=endpoint.dataset.side;
-    if (!id || (side!=="from" && side!=="to")) return;
-    const points=geometry.diagramPaths(graph,rectangles(),session.document.routes).get(id);
-    if(!points)return;
-    drag={...common,kind:"reconnect",id,side,anchor:side==="from"?points.at(-1)!:points[0],end:p};
-  }else if(port?.dataset.port && port.dataset.portId){
-    drag={...common,kind:"connect",id:port.dataset.port,port:port.dataset.portId,end:p};
-  }else if(resize&&node){
-    const origin=rectangles().get(node);if(!origin)return;
-    drag={...common,kind:"resize",id:node,corner:resize,origin};
-  }else if(bend||insert){
-    const id=bend?.dataset.bend??insert?.dataset.insertBend;
-    if (!id) return;
-    const relation=graph.edges.find(x=>x.id===id),map=rectangles();
-    if(!relation)return;
-    const path=geometry.diagramPaths(graph,map,session.document.routes).get(id),index=Number((bend??insert)?.dataset.index),original=session.document.routes[id];
-    if(!path?.[index])return;
-    drag={...common,kind:"bend",id,index,path,segment:!!insert,original,
-      fromPort:nearestPort(map.get(relation.from)!,path[0]),toPort:nearestPort(map.get(relation.to)!,path.at(-1)!)};
-  }else if(node||edge){
-    const id=(node??edge)!,kind=node?"node":"edge";selection={kind,id};
-    if(node||label){
-      const origin=node?rectangles().get(node):session.document.labels[id]??{x:0,y:0};
-      if(!origin)return;
-      drag={...common,kind:node?"node":"label",id,origin:{x:origin.x,y:origin.y},members:!!target.closest<SVGElement>("[data-class-members]")};
-    }else{
-      // Track the click across SVG redraws; the second click may hit a newly visible bend handle.
-      drag={...common,kind:"edge",id};
-    }
-  }else{
-    selection=null;drag={...common,kind:"pan",view:{...view},clientX:e.clientX,clientY:e.clientY};
-  }
-  canvas.setPointerCapture(e.pointerId);render();controls();
-}, {signal: bindings.signal});
-canvas.addEventListener("pointermove",e=>{
-  if(movePinch(e)||!graph||!drag||drag.pointer!==e.pointerId)return;
-  const p=point(e,drag.matrix),dx=p.x-drag.start.x,dy=p.y-drag.start.y;
-  if(!drag.moved&&Math.hypot(dx,dy)*view.scale<4)return;
-  drag.moved=true;
-  if(drag.kind==="edge")return;
-  if(sourceOnly&&["node","resize","label","bend"].includes(drag.kind)){
-    status("status","手動の配置・経路はJSONで保存できます。",true);
-    return;
-  }
-  if(drag.kind==="pan"){
-    view.x=drag.view.x-(e.clientX-drag.clientX)/view.scale;view.y=drag.view.y-(e.clientY-drag.clientY)/view.scale;scheduleDragPaint();return;
-  }
-  if(drag.kind==="connect"||drag.kind==="reconnect"){
-    const hit=hitPort(p),r=hit&&rectangles().get(hit.id);
-    drag.end=r?(graph.type==="sequence"&&drag.kind==="reconnect"?{x:r.x+r.w/2,y:drag.start.y}:ports(r)[hit.port]):p;
-    scheduleDragPaint();return;
-  }
-  if(drag.kind==="node"){
-    const x=clamp(snap(drag.origin.x+dx)),y=graph.type==="sequence"?40:clamp(snap(drag.origin.y+dy));
-    const previous=session.document.positions[drag.id]??drag.origin;
-    if(previous.x===x&&previous.y===y)return;
-    session.document.positions[drag.id]={...session.document.positions[drag.id],x,y};
-  }else if(drag.kind==="resize"){
-    const r=drag.origin,min=size(r.node,graph.type),left=drag.corner.includes("w"),top=drag.corner.includes("n");
-    const w=Math.min(4000,Math.max(min.w,snap(r.w+(left?-dx:dx)))),h=Math.min(4000,Math.max(min.h,snap(r.h+(top?-dy:dy))));
-    const x=clamp(left?r.x+r.w-w:r.x),y=clamp(top?r.y+r.h-h:r.y),previous=session.document.positions[drag.id]??r;
-    if(previous.x===x&&previous.y===y&&previous.w===w&&previous.h===h)return;
-    session.document.positions[drag.id]={x,y,w,h};
-  }else if(drag.kind==="bend"){
-    const orthogonal=drag.original?.mode!=="straight";
-    const path=moveRouteHandle(drag.path,drag.index,drag.segment,dx,dy,orthogonal);
-    if(path===drag.path||JSON.stringify(path)===JSON.stringify(drag.path)){
-      if(drag.original){
-        session.document.routes[drag.id]=drag.original;
-      }else{
-        delete session.document.routes[drag.id];
-      }
-    }else{
-      const points=path.slice(1,-1);
-      if(points.length>100||points.some(p=>Math.abs(p.x)>MAX_COORD||Math.abs(p.y)>MAX_COORD))return;
-      setRoute(drag.id,{fromPort:drag.fromPort,toPort:drag.toPort,points});
-    }
-  }else{
-    session.document.labels[drag.id]={x:clamp(drag.origin.x+dx),y:clamp(drag.origin.y+dy)};
-  }
-  scheduleDragPaint();
-}, {signal: bindings.signal});
-canvas.addEventListener("pointerup",e=>{
-  if(endPinch(e)||!drag||drag.pointer!==e.pointerId)return;
-  // Apply the last queued visual update before releasing the pointer.
-  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
-  const d=drag;drag=null;
-  if(d.kind==="connect"){
-    lastTap=null;
-    const hit=graph&&hitPort(point(e));if(d.moved&&hit){connect(d.id,hit.id,d.port,hit.port);}else{render();}
-  }else if(d.kind==="reconnect"&&d.moved){
-    lastTap=null;
-    const hit=graph&&hitPort(point(e));
-    if(hit){reconnect(d.id,d.side,hit);}else{render();}
-  }else if(d.kind==="pan"){lastTap=null;viewport();controls();}
-  else if(d.moved){
-    lastTap=null;render();
-    if(d.kind!=="edge"&&(!sourceOnly||!["node","resize","label","bend"].includes(d.kind))){session.remember(d.before);session.persist();}
-    controls();
-  }else if(["node","edge","label","bend","reconnect"].includes(d.kind)){
-    const now=performance.now(),kind=d.kind==="node"?"node":"edge",members=d.kind==="node"&&d.members;
-    const same=lastTap?.id===d.id&&lastTap.kind===kind&&lastTap.members===members&&now-lastTap.time<420;
-    const nearby=same&&lastTap&&Math.hypot(lastTap.x-e.clientX,lastTap.y-e.clientY)<=12;
-    if(nearby){
-      lastTap=null;startInline(kind,d.id,members);
-    }else{
-      lastTap={id:d.id,kind,members,time:now,x:e.clientX,y:e.clientY};
-    }
-  }else{
-    lastTap=null;
-  }
-  positionDrawingControls();
-}, {signal: bindings.signal});
-for(const type of ["pointercancel","lostpointercapture"] as const){canvas.addEventListener(type,e=>{
-  if(endPinch(e)||drag?.pointer!==e.pointerId)return;
-  const d=drag;drag=null;lastTap=null;
-  if(dragFrame){cancelAnimationFrame(dragFrame);dragFrame=0;}
-  if(d.kind==="pan"){view=d.view;render();}
-  else if(d.before){session.rollback(d.before);rebuild();}
-}, {signal: bindings.signal});}
-canvas.addEventListener("dblclick",e=>{
-  const n=(e.target as Element | null)?.closest<SVGElement>("[data-node]")?.dataset.node,k=(e.target as Element | null)?.closest<SVGElement>("[data-edge]")?.dataset.edge;
-  if(n||k){startInline(n?"node":"edge",(n??k)!,!!(e.target as Element | null)?.closest<SVGElement>("[data-class-members]"));}
-}, {signal: bindings.signal});
+const pointer=bindPointerGestures(canvas,surface,session,geometry,sourceOnly,bindings.signal,{
+  graph:()=>graph,view:()=>view,setView:next=>{view=next;},setSelection:next=>{selection=next;},
+  rectangles,finishInline,rebuild,render,controls,viewport,positionDrawingControls,startInline,connect,reconnect,
+  status:(message,error)=>status("status",message,error),
+},painter);
 /** @brief Create a blank diagram after confirming replacement. */
 function newDocument() {
   session.flush();
@@ -1284,7 +947,7 @@ async function copyPng(){
 }
 document.addEventListener("keydown",e=>{
   if (!(e.target instanceof Node) || (e.target !== document.body && !root.contains(e.target))) return;
-  if(e.isComposing||e.keyCode===229||drag&&e.key!=="Escape")return;
+  if(e.isComposing||e.keyCode===229||pointer.drag&&e.key!=="Escape")return;
   if(hosted&&(e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"&&!(e.target as Element | null)?.closest<SVGElement>("dialog")){
     e.preventDefault();saveDocument();return;
   }
@@ -1311,7 +974,7 @@ document.addEventListener("keydown",e=>{
   if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();$("pngCopy").click();}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?"redo":"undo");}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if (hosted) {saveDocument();} else {exportJson();}}
-  if(e.key==="Escape"){lastTap=null;if(drag){const d=drag;drag=null;if(d.kind==="pan"){view=d.view;}else if(d.before){session.rollback(d.before);rebuild();}if(canvas.hasPointerCapture(d.pointer)){canvas.releasePointerCapture(d.pointer);}}selection=null;render();controls();}
+  if(e.key==="Escape"){pointer.cancel();selection=null;render();controls();}
 },{signal:bindings.signal});
 /** @brief Index active annotations by their stable state/event identity.
  * @return Active note texts.
@@ -1341,7 +1004,7 @@ function renderTransitionTable() {
 }
 /** @brief Fit the visible drawing without changing saved coordinates. */
 function fitDrawing(){
-  if(!graph||drag||!graph.nodes.length)return;
+  if(!graph||pointer.drag||!graph.nodes.length)return;
   finishInline(true);
   const box=canvas.querySelector<SVGGElement>(":scope > g")?.getBBox();
   if(!box||!box.width||!box.height)return;
@@ -1375,11 +1038,9 @@ $("shortcutHelp").addEventListener("click", ()=>{closeMenus();$("helpDialog").sh
 $("closeHelp").addEventListener("click", ()=>$("helpDialog").close(), {signal: bindings.signal});
 /** @brief Apply an authoritative project without echoing it back to the host. */
 function loadProject(text: string){
-  session.load(text,!!(inline||drag?.moved),()=>{
+  session.load(text,!!(inline||pointer.drag?.moved),()=>{
     selection=null;
-    if(drag&&canvas.hasPointerCapture(drag.pointer)){
-      const {pointer}=drag;drag=null;canvas.releasePointerCapture(pointer);
-    }else{drag=null;}
+    pointer.reset();
     rebuild();
     if(!graph){setMode("mermaid");}
   });
@@ -1436,7 +1097,7 @@ return {
   dispose() {
     bindings.abort();observer.disconnect();host.dispose();
     session.dispose();
-    cancelAnimationFrame(dragFrame);
+    pointer.dispose();
     document.documentElement.style.removeProperty("--visible-height");
   },
 };
