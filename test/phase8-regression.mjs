@@ -28,6 +28,46 @@ export async function verifyPhase8(browser, base) {
     await node.waitFor();
     await page.waitForFunction(async key => (await navigator.locks.query()).held.some(lock => lock.name === key), key);
     const before = await read();
+    // Delay the second pointerup handler's clock, independently of input arrival time.
+    // Prevent the native dblclick fallback from hiding a missed pointer double-tap.
+    await page.evaluate(() => {
+      const canvas = document.querySelector('#canvas');
+      const original = performance.now.bind(performance);
+      let releases = 0, delayed = false;
+      const times = [];
+      const controller = new AbortController();
+      const options = {capture:true, signal:controller.signal};
+      canvas.addEventListener('dblclick', event => event.stopImmediatePropagation(), options);
+      canvas.addEventListener('pointerup', event => {
+        times.push(event.timeStamp);
+        if (++releases === 2) {
+          performance.now = () => original() + 600;
+          delayed = true;
+        }
+      }, options);
+      window.finishDelayedTap = () => {
+        performance.now = original;
+        controller.abort();
+        return {times, delayed};
+      };
+    });
+    await node.dblclick();
+    const timing = await page.evaluate(() => window.finishDelayedTap());
+    assert.equal(timing.delayed, true);
+    assert.ok(timing.times[1] - timing.times[0] < 420, 'input events arrive within the double-tap interval');
+    const inline = page.locator('#inlineText');
+    assert.equal(await inline.isVisible(), true, 'double-tap editing survives a delayed handler');
+    await inline.fill('DelayedEdit');
+    await inline.press('Control+Enter');
+    await node.getByText('DelayedEdit', {exact:true}).waitFor();
+    assert.ok((await read()).source.includes('DelayedEdit'));
+    await page.locator('#undo').click();
+    assert.deepEqual(await read(), before);
+    await page.locator('#redo').click();
+    await node.getByText('DelayedEdit', {exact:true}).waitFor();
+    await page.locator('#undo').click();
+    assert.deepEqual(await read(), before);
+    console.log('PASS Phase 8 delayed double-tap edit, save and single-step history');
     await page.locator('#mermaidMode').click();
     const source = page.locator('#source');
     const updated = initial.source.replace('Start', 'Committed');
