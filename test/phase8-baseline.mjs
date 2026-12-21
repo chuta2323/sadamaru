@@ -57,7 +57,7 @@ export async function measureBaseline(browser, base, app) {
       const x = Math.min(box.x+box.width-60, Math.max(box.x+50,target.x+target.width/2));
       const y = Math.min(box.y+box.height-60, Math.max(box.y+50,target.y+target.height/2));
       await page.mouse.move(x,y);
-      await page.mouse.down({button:sadamaru?'left':'middle'});
+      await page.mouse.down({button:'left'});
       await page.evaluate(()=>{
         window.frameTimes=[];
         window.recordFrames=true;
@@ -75,7 +75,7 @@ export async function measureBaseline(browser, base, app) {
         window.recordFrames=false;
         return window.frameTimes.slice(1).map((v,i)=>v-window.frameTimes[i]);
       });
-      await page.mouse.up({button:sadamaru?'left':'middle'});
+      await page.mouse.up({button:'left'});
       const frameMs = frames.reduce((a,b)=>a+b,0)/Math.max(1,frames.length);
       if (i) metrics.push({startup:startup.ms, bytes:startup.bytes, visible, saved, frameMs});
     } finally {
@@ -106,7 +106,7 @@ export async function measureBaseline(browser, base, app) {
       await capture('normal');
       await node.click();
       await capture('selected');
-      await node.dblclick();
+      await page.locator('#canvas').press('F2');
       const field = sadamaru?page.locator('#inlineText'):page.getByRole('textbox',{name:'項目名'});
       await field.waitFor();
       await capture('edit');
