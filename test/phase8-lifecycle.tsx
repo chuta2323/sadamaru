@@ -5,7 +5,7 @@ import {useState, useRef, useLayoutEffect} from 'react';
 import {Header} from '../src/components/Header.tsx';
 import {Workspace} from '../src/components/Workspace.tsx';
 import {mountEditor} from '../src/engine/app.ts';
-import type {WorkspaceCommands, WorkspaceView} from '../src/application/workspace-view.ts';
+import {initialWorkspace, type WorkspaceCommands, type WorkspaceView} from '../src/application/workspace-view.ts';
 import type {EditorHost} from '../src/platform/types.ts';
 
 const counters = {mounts:0, disposals:0, updates:[] as string[]};
@@ -17,7 +17,7 @@ function Harness() {
   const shell = useRef<HTMLDivElement>(null);
   const canvas = useRef<SVGSVGElement>(null);
   const commands = useRef<WorkspaceCommands|null>(null);
-  const [view,setView] = useState<WorkspaceView>({mode:'diagram',source:'',tableAvailable:false,sourceDisabled:false,canUndo:false,canRedo:false});
+  const [view,setView] = useState<WorkspaceView>(initialWorkspace);
   useLayoutEffect(()=>{
     const host: EditorHost = {
       mode:'browser',
@@ -30,9 +30,8 @@ function Harness() {
     commands.current = editor;
     return () => {commands.current=null;editor.dispose();};
   },[]);
-  return <div ref={shell}><Header hosted={false} commands={commands}/><Workspace view={view} canvasRef={canvas}
-    selectMode={mode=>commands.current?.selectMode(mode)} changeSource={source=>commands.current?.changeSource(source)}
-    undo={()=>commands.current?.undo()} redo={()=>commands.current?.redo()}/></div>;
+  return <div ref={shell}><Header hosted={false} commands={commands} view={view}/>
+    <Workspace view={view} canvasRef={canvas} commands={commands}/></div>;
 }
 
 Object.assign(window,{

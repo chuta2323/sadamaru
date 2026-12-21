@@ -1,6 +1,6 @@
 /** @file @brief Shared React entry point and environment selection. */
 import {useEffect, useRef, useState} from 'react';
-import type {WorkspaceCommands, WorkspaceView} from './application/workspace-view.ts';
+import {initialWorkspace, type WorkspaceCommands, type WorkspaceView} from './application/workspace-view.ts';
 import {createRoot} from 'react-dom/client';
 import {Header} from './components/Header.tsx';
 import {Workspace} from './components/Workspace.tsx';
@@ -16,9 +16,7 @@ function App() {
   const shell = useRef<HTMLDivElement>(null);
   const canvas = useRef<SVGSVGElement>(null);
   const commands = useRef<WorkspaceCommands | null>(null);
-  const [view, setView] = useState<WorkspaceView>({
-    mode: 'diagram', source: '', tableAvailable: false, sourceDisabled: true, canUndo: false, canRedo: false,
-  });
+  const [view, setView] = useState<WorkspaceView>(initialWorkspace);
   useEffect(() => {
     if (!shell.current || !canvas.current) return;
     const editor = mountEditor(shell.current, canvas.current, HOSTED ? vscodeHost() : browserHost(), setView);
@@ -28,10 +26,8 @@ function App() {
       editor.dispose();
     };
   }, []);
-  return <div ref={shell} className="app-shell"><Header hosted={HOSTED} commands={commands}/>
-    <Workspace view={view} canvasRef={canvas}
-      selectMode={mode => commands.current?.selectMode(mode)} changeSource={source => commands.current?.changeSource(source)}
-      undo={() => commands.current?.undo()} redo={() => commands.current?.redo()}/>
+  return <div ref={shell} className="app-shell"><Header hosted={HOSTED} commands={commands} view={view}/>
+    <Workspace view={view} canvasRef={canvas} commands={commands}/>
   </div>;
 }
 
