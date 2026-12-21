@@ -15,8 +15,31 @@ export async function verifyLifecycle(browser,base) {
     await page.route(base+'/lifecycle-harness.html', route=>route.fulfill({contentType:'text/html',body:'<!doctype html><style>svg{width:600px;height:400px} button svg{width:18px;height:18px}</style><div id="root"></div><script src="./lifecycle-harness.js"></script>'}));
     await page.route(base+'/lifecycle-harness.js', route=>route.fulfill({contentType:'text/javascript',body:bundle.outputFiles[0].text}));
     await page.goto(base+'/lifecycle-harness.html');
-    await page.evaluate(()=>window.mountPhase8());
+    await page.evaluate(()=>{
+      window.diagramPaints=0;
+      new MutationObserver(records=>{
+        for(const record of records){
+          if(record.target.id!=='canvas')continue;
+          for(const child of record.addedNodes){
+            if(child.localName==='g' && child.querySelector('[data-node]')){
+              window.diagramPaints++;
+            }
+          }
+        }
+      }).observe(document.querySelector('#root'),{childList:true,subtree:true});
+      window.mountPhase8();
+    });
     await page.locator('#canvas [data-node="A"]').waitFor({state:'attached'});
+    assert.equal(await page.evaluate(()=>window.diagramPaints),1,'one paint during recovery');
+    await page.locator('#canvas [data-node="A"]').click();
+    await page.locator('#canvas').press('F2');
+    const input=page.locator('#inlineText');
+    await input.fill('Edited');
+    const paints=await page.evaluate(()=>window.diagramPaints);
+    await input.press('Control+Enter');
+    await page.locator('#canvas').getByText('Edited',{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>window.diagramPaints),paints+1,'one paint per committed label');
+    assert.equal(await page.evaluate(()=>window.phase8Counters.updates.filter(text=>text.includes('Edited')).length),1);
     await page.locator('#mermaidMode').click();
     await page.locator('#source').fill('flowchart TD\n X --> Y');
     await page.evaluate(()=>{window.unmountPhase8();window.mountPhase8();});

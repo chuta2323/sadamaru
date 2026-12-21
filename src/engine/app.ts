@@ -643,7 +643,7 @@ function currentInline(): Inline | null {
  */
 function finishInline(commit: boolean,retry=false){
   if(!inline)return true;
-  const target=inline,value=field.value;
+  const target=inline,value=field.value,previousGraph=graph;
   inline=null;field.close();
   const success=commitInput(target,value,commit,retry,{edit,commitDraft,select:next=>{selection=next;}});
   if(!success&&retry){
@@ -656,7 +656,8 @@ function finishInline(commit: boolean,retry=false){
     }else{
       startInline(target.kind,target.id,target.members);field.value=value;positionDrawingControls();
     }
-  }else{
+  }else if(graph===previousGraph){
+    // An edit already rebuilt the SVG. Only canceled or empty drafts still need cleanup.
     controls();render();
   }
   return success;
@@ -874,7 +875,13 @@ recoveryOriginal=host.recoveryOriginal?.();
 function exportRecovery(){
   if(recoveryOriginal!==undefined)host.exportFile("sadamaru-recovery.json","application/json",recoveryOriginal);
 }
-rebuild();
+if(graph){
+  // A synchronous browser restore already drew the diagram while writes were suspended.
+  notifyView();
+  session.persist();
+}else{
+  rebuild();
+}
 
 /** @brief Track the visual viewport while mobile software keyboards are visible. */
 function resizeVisibleViewport(){
