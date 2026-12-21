@@ -70,6 +70,20 @@ export async function verifyPhase8(browser, base) {
     await page.locator('#redo').click();
 
     await page.locator('#mermaidMode').click();
+    await page.locator('#exportMenu').click();
+    const rapid = updated.replace('Committed', 'RapidExport');
+    const immediateDownload = page.waitForEvent('download');
+    await source.evaluate((element, value) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(element, value);
+      element.dispatchEvent(new Event('input', {bubbles:true}));
+      document.querySelector('#save').click();
+    }, rapid);
+    assert.equal(JSON.parse(await readFile(await (await immediateDownload).path(), 'utf8')).source, rapid);
+    assert.equal((await read()).source, rapid);
+    await page.waitForTimeout(300);
+    await page.locator('#undo').click();
+    assert.equal((await read()).source, updated);
     await source.fill('not a supported diagram');
     await page.locator('#diagramMode').click();
     assert.equal((await read()).source, 'not a supported diagram');
