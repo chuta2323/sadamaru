@@ -376,6 +376,24 @@ try{
   await page.locator("#fit").click();
   await page.locator('#canvas [data-node="B"] text').first().click();await page.keyboard.press("Enter");await input.press("Tab");
   await input.fill("Child");await input.press("Control+Enter");assert.match(await source.inputValue(),/B <\|-- N1/);
+  // Cancel actual pointer movement after the preview changes, for every handle type.
+  const cancelHandle=async(selector,dx,dy)=>{
+    const before=await readState();
+    const beforeSvg=await page.locator("#canvas").innerHTML();
+    for(const type of ["pointercancel","lostpointercapture"]){
+      const box=await page.locator(selector).boundingBox();
+      assert.ok(box,selector);
+      const x=box.x+box.width/2,y=box.y+box.height/2;
+      await page.evaluate(()=>document.addEventListener("pointerdown",e=>{window.cancelPointer=e.pointerId;},{once:true,capture:true}));
+      await page.mouse.move(x,y);await page.mouse.down();
+      await page.mouse.move(x+dx,y+dy,{steps:6});
+      await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      await page.locator("#canvas").evaluate((canvas,type)=>canvas.dispatchEvent(new PointerEvent(type,{pointerId:window.cancelPointer,bubbles:true})),type);
+      await page.mouse.up();
+      assert.deepEqual(await readState(),before,selector+" "+type+" document");
+      assert.equal(await page.locator("#canvas").innerHTML(),beforeSvg,selector+" "+type+" drawing");
+    }
+  };
   // Move an edge label independently of its route using both text and the dedicated grip.
   await page.locator("#mermaidMode").click();
   await source.fill('flowchart TD\n LabelA["元"] -->|Yes| LabelB["先"]');
@@ -384,6 +402,7 @@ try{
   await movableLabel.locator("text").click();
   const grip=page.locator('#canvas [data-label-move="e0"]');
   await grip.waitFor({state:"visible"});
+  await cancelHandle('[data-label-move="e0"]',50,-30);
   const beforeLabel=await readState(),gripBox=await grip.boundingBox();
   await page.mouse.move(gripBox.x+gripBox.width/2,gripBox.y+gripBox.height/2);
   await page.mouse.down();
@@ -436,6 +455,7 @@ try{
     await page.mouse.move(box.x+box.width/2+dx,box.y+box.height/2+dy,{steps:8});
     await page.mouse.up();
   };
+  await cancelHandle('[data-insert-bend="e0"][data-index="0"]',60,0);
   await dragHandle('[data-insert-bend="e0"][data-index="0"]',60,0);
   const shiftedLine=await readLine(),shiftedState=await readState();
   assert.deepEqual(shiftedLine[0],originalLine[0]);
@@ -443,6 +463,7 @@ try{
   assert.equal(shiftedLine.length,6);
   assert.ok(shiftedLine.some(p=>p.x===originalLine[0].x+60));
   assert.deepEqual(shiftedState.routes.e0.points,shiftedLine.slice(1,-1));
+  await cancelHandle('[data-bend="e0"][data-index="2"]',40,20);
   await dragHandle('[data-bend="e0"][data-index="2"]',40,20);
   const movedCorner=await readLine(),cornerState=await readState();
   assert.ok(movedCorner.some(p=>p.x===shiftedLine[2].x+40&&p.y===shiftedLine[2].y+20));
@@ -498,12 +519,23 @@ try{
   const endpoint=page.locator('#canvas [data-reconnect="e0"][data-side="to"]');
   const endpointBox=await endpoint.boundingBox(),targetBox=await page.locator('#canvas [data-node="C"] [data-port-id="n"]').boundingBox();
   assert.equal(await endpoint.evaluate(el=>{const b=el.getBoundingClientRect();return document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)===el;}),true,"floating actions must not intercept connector endpoints");
+  await cancelHandle('[data-reconnect="e0"][data-side="to"]',targetBox.x+targetBox.width/2-endpointBox.x-endpointBox.width/2,targetBox.y+targetBox.height/2-endpointBox.y-endpointBox.height/2);
   const beforeReconnect=await readState();
   await page.mouse.move(endpointBox.x+endpointBox.width/2,endpointBox.y+endpointBox.height/2);
   await page.mouse.down();await page.mouse.move(targetBox.x+targetBox.width/2,targetBox.y+targetBox.height/2,{steps:12});await page.mouse.up();
   assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
   await page.locator("#undo").click();assert.deepEqual(await readState(),beforeReconnect);
   await page.locator("#redo").click();assert.match(await source.inputValue(),/A -\.->\|条件\| C/);
+  // Verify ordinary and canceled resizing on the same selected shape.
+  await page.locator('#canvas [data-node="A"] text').click();
+  const resizeSelector='#canvas [data-node="A"] [data-resize="se"]';
+  await cancelHandle(resizeSelector,60,40);
+  const beforeResize=await readState();
+  await dragHandle(resizeSelector,60,40);
+  const resized=await readState();
+  assert.ok(resized.positions.A.w>beforeResize.positions.A.w || resized.positions.A.w>160);
+  await page.locator("#undo").click();assert.deepEqual(await readState(),beforeResize);
+  await page.locator("#redo").click();assert.deepEqual(await readState(),resized);
   // Start with a pseudonode on an empty state diagram.
   await page.locator("#mermaidMode").click();await source.fill("stateDiagram-v2\n");
   await page.locator("#diagramMode").click();await well.click();

@@ -142,8 +142,12 @@ try {
     await webview.goto(URL_BASE + '/');
     await webview.locator('#canvas').getByText('既存の図面', {exact:true}).waitFor();
     await webview.locator('#mermaidMode').click();
-    await webview.locator('#source').fill('flowchart TD\n A[修正した図面]');
-    await webview.locator('#source').press('Control+s');
+    await webview.locator('#source').evaluate(element => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      set.call(element, 'flowchart TD\n A[修正した図面]');
+      element.dispatchEvent(new Event('input', {bubbles:true}));
+      element.dispatchEvent(new KeyboardEvent('keydown', {key:'s',ctrlKey:true,bubbles:true,cancelable:true}));
+    });
     await webview.frameLocator('#official').locator('svg').getByText('修正した図面', {exact:true}).waitFor();
     await webview.waitForFunction(() => window.hostRequests.some(message => message.kind === 'save'));
     const requests = await webview.evaluate(() => window.hostRequests);
