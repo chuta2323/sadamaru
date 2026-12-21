@@ -12,6 +12,9 @@ export interface TableView {
   readOnly: boolean;
 }
 
+export type StatusKind = "status" | "codeStatus" | "previewStatus";
+export type StatusMessages = Record<StatusKind,{text:string;error:boolean}>;
+
 export interface ContextActions {
   well: boolean;
   duplicate: boolean;
@@ -37,6 +40,9 @@ export interface WorkspaceView {
   edgeOp: string;
   context: ContextActions;
   table: TableView | null;
+  messages:StatusMessages;
+  saveWarning:boolean;
+  recoveryAvailable:boolean;
 }
 
 export const initialContext: ContextActions = {well:false,duplicate:false,remove:false,route:false,straight:false};
@@ -44,7 +50,8 @@ export const initialContext: ContextActions = {well:false,duplicate:false,remove
 export const initialWorkspace: WorkspaceView = {
   mode:'diagram',source:'',tableAvailable:false,sourceDisabled:true,canUndo:false,canRedo:false,
   type:null,editable:false,canReset:false,canExportDrawing:false,canCopy:false,menu:null,edgeOp:'-->',
-  context:initialContext,table:null,
+  context:initialContext,table:null,saveWarning:false,recoveryAvailable:false,
+  messages:{status:{text:"図形を選択して＋・Enterで連続作図",error:false},codeStatus:{text:"",error:false},previewStatus:{text:"",error:false}},
 };
 
 /** @brief Commands from the React shell into the active editor. */
@@ -56,6 +63,7 @@ export interface WorkspaceCommands {
   saveDocument(): void;
   exportJson(): void;
   exportSource(): void;
+  exportRecovery(): void;
   exportCsv(): void;
   exportSvg(): void;
   copyPng(): Promise<void>;

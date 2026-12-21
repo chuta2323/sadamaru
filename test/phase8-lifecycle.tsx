@@ -8,7 +8,8 @@ import {mountEditor} from '../src/engine/app.ts';
 import {initialWorkspace, type WorkspaceCommands, type WorkspaceView} from '../src/application/workspace-view.ts';
 import type {EditorHost} from '../src/platform/types.ts';
 
-const counters = {mounts:0, disposals:0, updates:[] as string[]};
+const counters = {mounts:0, disposals:0, reads:0, updates:[] as string[]};
+let resolveRead: ((text:string)=>void)|undefined;
 const initial = {version:3, source:'flowchart TD\n A[Initial] --> B[End]',positions:{},labels:{},routes:{}};
 const root = createRoot(document.getElementById('root')!);
 
@@ -23,6 +24,7 @@ function Harness() {
       mode:'browser',
       start(callbacks) {counters.mounts++;callbacks.load(JSON.stringify(initial));},
       update(snapshot) {counters.updates.push(snapshot);},
+      readFile() {counters.reads++;return new Promise(resolve=>{resolveRead=resolve;});},
       exportFile() {},
       dispose() {counters.disposals++;},
     };
@@ -36,6 +38,7 @@ function Harness() {
 
 Object.assign(window,{
   phase8Counters:counters,
+  resolvePhase8Read:()=>resolveRead?.(JSON.stringify({...initial,source:"flowchart TD\n Late --> File"})),
   mountPhase8:()=>flushSync(()=>root.render(<Harness/>)),
   unmountPhase8:()=>flushSync(()=>root.render(null)),
 });

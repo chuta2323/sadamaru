@@ -1,12 +1,16 @@
 /** @file @brief Mermaid source editing, direct manipulation, persistence and export. */
 import {TYPES,NODE_TYPES,EDGE_TYPES,parse,newId,detectType,transitionTable,transitionCsv} from "../domain/model.ts";
 import {snap,size,route,midpoint,ports,nearestPort,nextNodePosition} from "../domain/layout.ts";
+import {availableKinds, commitInput, continueInput, type PendingNode} from "../application/direct-input.ts";
 import {EditorSession, emptyProject} from "../application/editor-session.ts";
-import {MAX_SOURCE, MAX_COORD, readProject as project} from "../domain/project.ts";
+import {MAX_COORD, readProject as project} from "../domain/project.ts";
 import {createDiagramGeometry, sequenceRows} from "./diagram-geometry.ts";
-import {drawGraph, svg} from "./diagram-svg.ts";
+import {drawGraph} from "./diagram-svg.ts";
+import {createInlineField} from "./inline-field.ts";
 import {createDrawingPainter} from "./drawing-painter.ts";
 import {bindPointerGestures, screenPoint, clamp, setRoute} from "./pointer-gestures.ts";
+import {exportDrawing} from "./drawing-export.ts";
+import {copyDrawingPng} from "../platform/clipboard.ts";
 import {createPreview} from "./mermaid-preview.ts";
 import type {DiagramType, Graph} from '../domain/model.ts';
 import type {Point, Rectangle} from '../domain/layout.ts';
@@ -16,10 +20,8 @@ import type {Selection} from './diagram-svg.ts';
 import type {NoteTarget} from '../application/transition-notes.ts';
 import type {EditorHost} from '../platform/types.ts';
 
-import {initialContext, type ContextActions, type TableView, type WorkspaceCommands, type WorkspaceMenu, type WorkspaceMode, type WorkspaceView} from '../application/workspace-view.ts';
+import {initialContext, initialWorkspace, type StatusKind, type ContextActions, type TableView, type WorkspaceCommands, type WorkspaceMenu, type WorkspaceMode, type WorkspaceView} from '../application/workspace-view.ts';
 
-/** @brief SVG image and its unscaled drawing dimensions. */
-interface Drawing {source: string; w: number; h: number}
 
 const NODE_NAMES: Record<DiagramType, Record<string, string>> = NODE_TYPES;
 const EDGE_NAMES: Record<DiagramType, Record<string, string>> = EDGE_TYPES;
@@ -35,31 +37,14 @@ function errorText(error: unknown) {
 /** @brief Controls whose native APIs are used by the drawing controller. */
 interface Controls {
   closeHelp: HTMLButtonElement;
-  duplicate: HTMLButtonElement;
-  edgeMenu: HTMLButtonElement;
-  exportMenu: HTMLButtonElement;
-  fit: HTMLButtonElement;
   helpDialog: HTMLDialogElement;
   inlineText: HTMLTextAreaElement;
   messageTarget: HTMLSelectElement;
-  minus: HTMLButtonElement;
-  new: HTMLButtonElement;
   nodeWell: HTMLButtonElement;
   official: HTMLIFrameElement;
-  open: HTMLButtonElement;
-  plus: HTMLButtonElement;
-  pngCopy: HTMLButtonElement;
-  remove: HTMLButtonElement;
-  reset: HTMLButtonElement;
-  routeIcon: SVGPathElement;
-  routeToggle: HTMLButtonElement;
-  save: HTMLButtonElement;
-  shapeMenu: HTMLButtonElement;
   shortcutHelp: HTMLButtonElement;
-  sourceSave: HTMLButtonElement;
-  svgSave: HTMLButtonElement;
-  tableCsv: HTMLButtonElement;
   zoom: HTMLButtonElement;
+
 }
 /** @brief Connect drawing interactions to the shared React workspace and selected host.
  * @param [in] root Mounted workspace.
@@ -93,13 +78,18 @@ let inline: Inline | null = null, mode: WorkspaceMode = "diagram", edgeOp = "-->
 let lastFlowKind: string | null = null;
 const geometry = createDiagramGeometry();
 let menu: WorkspaceMenu | null = null, contextActions = initialContext, tableView: TableView | null = null;
-const official=createPreview($("official"),$("previewStatus"),bindings.signal);
+let messages=initialWorkspace.messages,saveWarning=false,recoveryOriginal:string|undefined;
+const official=createPreview($("official"),(message,error)=>status("previewStatus",message,error),bindings.signal);
 /** @brief Set a status message without interpreting user markup.
  * @param [in] id Status element ID.
  * @param [in] value Message.
  * @param [in] error Error state.
  */
-function status(id: string,value: string,error=false){$(id).textContent=value;$(id).classList.toggle("error",error);}
+function status(id: StatusKind,value: string,error=false){
+  if(bindings.signal.aborted)return;
+  if(messages[id].text===value&&messages[id].error===error)return;
+  messages={...messages,[id]:{text:value,error}};notifyView();
+}
 /** @brief Publish the source draft and toolbar state to both host views. */
 function notifyView() {
   const editable=!!graph&&!session.awaitingFile;
@@ -109,6 +99,7 @@ function notifyView() {
     sourceDisabled: session.awaitingFile, canUndo: session.canUndo, canRedo: session.canRedo,
     editable, type:graph?.type??detectType(session.document.source), canReset:editable&&!sourceOnly,
     canExportDrawing, canCopy:canExportDrawing&&!copying, menu, context:contextActions, edgeOp, table:tableView,
+    messages,saveWarning,recoveryAvailable:recoveryOriginal!==undefined,
   });
 }
 
@@ -254,35 +245,13 @@ function remove(){
     const offsets=Object.create(null),geometry=Object.create(null);g.edges.forEach((e,i)=>{if(Object.hasOwn(session.document.labels,e.id)){offsets["e"+i]=session.document.labels[e.id];}if(Object.hasOwn(session.document.routes,e.id)){geometry["e"+i]=session.document.routes[e.id];}e.id="e"+i;});session.document.labels=offsets;session.document.routes=geometry;selection=null;
   });
 }
-/** @brief Export the editable diagram without grid or handles.
- * @return SVG source and dimensions.
- */
-function exportDrawing(){
-  session.flush();if(mode!=="diagram"||!graph||!graph.nodes.length)throw Error("編集図面がありません。");
-  const root=svg("svg",{width:1,height:1});
-  root.style.position="absolute";root.style.left="-20000px";document.body.append(root);
-  try{
-    const content=draw(root,false),box=content.getBBox(),x=box.x-30,y=box.y-30,w=Math.ceil(box.width+60),h=Math.ceil(box.height+60);
-    root.setAttribute("viewBox",[x,y,w,h].join(" "));root.setAttribute("width",String(w));root.setAttribute("height",String(h));
-    const background=svg("rect",{x,y,width:w,height:h,fill:"white"});root.insertBefore(background,content);root.removeAttribute("style");
-    return {source:new XMLSerializer().serializeToString(root),w,h};
-  }finally{root.remove();}
+/** @brief Generate a clean drawing from the currently confirmed document. */
+function currentDrawing(){
+  session.flush();
+  if(mode!=="diagram"||!graph||!graph.nodes.length)throw Error("編集図面がありません。");
+  return exportDrawing(root=>draw(root,false));
 }
-/** @brief Rasterize a clean SVG to a bounded PNG.
- * @param [in] drawing SVG export.
- * @return PNG promise.
- */
-async function png(drawing: Drawing): Promise<Blob>{
-  const url=URL.createObjectURL(new Blob([drawing.source],{type:"image/svg+xml;charset=utf-8"}));
-  try{
-    const image=new Image();await new Promise<void>((resolve,reject)=>{image.onload=()=>resolve();image.onerror=reject;image.src=url;});
-    const scale=Math.min(2,8192/drawing.w,8192/drawing.h,Math.sqrt(16000000/(drawing.w*drawing.h))),out=document.createElement("canvas");
-    out.width=Math.max(1,Math.floor(drawing.w*scale));out.height=Math.max(1,Math.floor(drawing.h*scale));
-    const ctx=out.getContext("2d");if(!ctx)throw Error("画像生成に失敗しました。");
-    ctx.drawImage(image,0,0,out.width,out.height);
-    return await new Promise((resolve,reject)=>out.toBlob(blob=>blob?resolve(blob):reject(Error("PNG生成失敗")),"image/png"));
-  }finally{URL.revokeObjectURL(url);}
-}
+
 /** @brief Confirm replacement when switching diagram family. */
 function changeType(type: DiagramType){
   if(pointer.drag)return;
@@ -321,31 +290,15 @@ function addNode(kind: string,location?: Point){
     g.nodes.push(node);session.document.positions[id]={x:clamp(x),y:clamp(y)};selection={kind:"node",id};
   });
 }
-/** @brief Return shapes representable by the current Mermaid transition structure.
- * @param [in] from Draft connection source.
- * @param [in] id Existing node ID.
- * @return Available kinds.
- */
 function draftKinds(from = inline?.kind==="draft"?inline.from:null,id: string | null = null){
-  if (!graph) return [];
-  if(graph.type!=="state")return Object.keys(NODE_NAMES[graph.type]);
-  const kinds=["state"],node=graph.nodes.find(n=>n.id===id),origin=graph.nodes.find(n=>n.id===from);
-  for(const kind of ["start","end"]){
-    if(node&&graph.nodes.some(n=>n.kind===kind&&n.id!==id))continue;
-    const incoming=graph.edges.filter(e=>e.to===id),outgoing=graph.edges.filter(e=>e.from===id);
-    const valid=node?(kind==="start"?!incoming.length:!outgoing.length):!origin||origin.kind==="state";
-    if(valid||node?.kind===kind){
-      kinds.push(kind);
-    }
-  }
-  return kinds;
+  return availableKinds(graph,from,id);
 }
 /** @brief Calculate the draft geometry without changing the saved diagram.
  * @param [in] draft Pending node.
  * @param [in] label Display text.
  * @return Node rectangle.
  */
-function draftRectangle(draft: Omit<Draft,"rect">,label: string): PlacedNode{
+function draftRectangle(draft: PendingNode,label: string): PlacedNode{
   if (!graph) throw Error("図面を開いてください。");
   const node={id:"",kind:draft.nodeKind,label,members:[]},dims=size(node,graph.type),map=rectangles();
   const existing=["start","end"].includes(draft.nodeKind)?map.get("__"+draft.nodeKind):null;
@@ -387,9 +340,8 @@ function startDraft(from: string | null = null,kind: string | null = null){
   }
   inline=draft;
   if(graph.type==="flow"){lastFlowKind=nodeKind;}
-  const input=$("inlineText");
-  input.value="";input.placeholder=NODE_NAMES[graph.type][nodeKind];input.hidden=false;
-  controls();render();reveal(draft.rect);input.focus({preventScroll:true});
+  field.show("",NODE_NAMES[graph.type][nodeKind]);
+  controls();render();reveal(draft.rect);field.focus();
   status("status","Enter: 次へ · Shift+Enter: 分岐 · Alt+Enter: 改行 · Tab: 図形変更 · Ctrl+Enter: 確定 · Esc: 終了");
 }
 /** @brief Cycle a pending node or a selected existing node, retaining its label.
@@ -465,7 +417,7 @@ function changeNodeKind(id: string,next: string){
   if(ok){
     if(graph.type==="flow"){lastFlowKind=next;}
     if(graph.type==="state"&&inline?.kind==="node"&&selection){
-      inline.id=selection.id;$("inlineText").value=NODE_NAMES.state[next];
+      inline.id=selection.id;field.value=NODE_NAMES.state[next];
     }
     status("status","図形: "+NODE_NAMES[graph.type][next]);
   }
@@ -480,7 +432,7 @@ function changeDraftKind(next: string){
     candidate.rect=draftRectangle(candidate,NODE_NAMES[graph.type][next]);
     inline=candidate;
     if(graph.type==="flow"){lastFlowKind=next;}
-    $("inlineText").placeholder=NODE_NAMES[graph.type][next];render();reveal(candidate.rect);
+    field.placeholder=NODE_NAMES[graph.type][next];render();reveal(candidate.rect);
     status("status","図形: "+NODE_NAMES[graph.type][next]+" · Tab: 図形変更 · Enter: 次へ");
   }catch(error){
     status("status",errorText(error),true);
@@ -492,7 +444,7 @@ function changeDraftKind(next: string){
  * @retval true Added successfully.
  * @retval false Rejected without modifying the diagram.
  */
-function commitDraft(draft: Draft,label: string){
+function commitDraft(draft: PendingNode,label: string){
   return edit(g=>{
     const pseudo=["start","end"].includes(draft.nodeKind),r=draftRectangle(draft,pseudo?NODE_NAMES.state[draft.nodeKind]:label),origin=rectangles().get(draft.from ?? "");
     const existing=pseudo?g.nodes.find(n=>n.kind===draft.nodeKind):null,id=existing?.id??newId(g,draft.nodeKind),node={...r.node,id};
@@ -531,13 +483,9 @@ function startMessage(from: string,to: string | null = null){
   if(!nodes.includes(from)||inline)return;
   const recipient=to && nodes.includes(to)?to:nodes.find(id=>id!==from)??from;
   inline={kind:"message",from,to:recipient,op:edgeOp};
-  const input=$("inlineText"),target=$("messageTarget");
-  target.replaceChildren(...nodes.map(id=>{
-    const option=document.createElement("option");option.value=id;
-    option.textContent=(current.nodes.find(n=>n.id===from)?.label ?? from)+" → "+(current.nodes.find(n=>n.id===id)?.label ?? id);return option;
-  }));
-  target.value=recipient;target.hidden=false;input.value="";input.placeholder="メッセージ";input.hidden=false;
-  render();revealMessage();input.focus({preventScroll:true});controls();
+  field.showTargets(nodes.map(id=>({id,label:(current.nodes.find(n=>n.id===from)?.label??from)+" → "+(current.nodes.find(n=>n.id===id)?.label??id)})),recipient);
+  field.show("","メッセージ");
+  render();revealMessage();field.focus();controls();
   status("status","Enter: 次のメッセージ · Alt+Enter: 改行 · Tab: 宛先変更 · 線種は接続線パレット · Ctrl+Enter: 確定");
 }
 /** @brief Center the viewport on the pending message. */
@@ -553,80 +501,19 @@ function revealMessage(){
  */
 function changeMessageTarget(id: string){
   if(inline?.kind!=="message"||!graph?.nodes.some(n=>n.id===id))return;
-  inline.to=id;$("messageTarget").value=id;render();revealMessage();
+  inline.to=id;field.recipient=id;render();revealMessage();
 }
-$("messageTarget").addEventListener("change", ()=>{changeMessageTarget($("messageTarget").value);$("inlineText").focus({preventScroll:true});}, {signal: bindings.signal});
-$("messageTarget").addEventListener("keydown",event=>{
-  if(event.key==="Escape"){event.preventDefault();finishInline(false);}
-}, {signal: bindings.signal});
-/** @brief Determine an unambiguous incoming source for a sibling addition.
- * @param [in] id Node ID.
- * @return Source ID or null; throws for ambiguous incoming edges.
- */
-function branchSource(id: string){
-  const parents=[...new Set(graph?.edges.filter(e=>e.to===id&&e.from!==id).map(e=>e.from))];
-  if(parents.length>1)throw Error("接続元が複数あります。分岐元を選択してEnterを押してください。");
-  return parents[0]??null;
-}
-/** @brief Continue from the current node, or create a sibling from its source.
- * @param [in] branch Add a sibling instead of a successor.
- */
+/** @brief Continue a direct edit through the application input rules. */
 function continueDrawing(branch=false){
-  if(mode!=="diagram"||!graph||pointer.drag||inline?.members)return;
-  if(graph.type==="sequence"&&branch){
-    if(finishInline(true,true)){startDraft(null);}
-    return;
-  }
-  if(graph.type==="sequence"&&!branch){
-    if(inline?.kind==="message"){
-      const previous=inline;
-      if(!$("inlineText").value.trim()){finishInline(false);return;}
-      if(finishInline(true,true)){startMessage(previous.to,previous.from);}
-      return;
-    }
-    if(inline?.kind==="edge"){
-      const id = inline.id;
-      const previous=graph.edges.find(e=>e.id===id);
-      if(finishInline(true,true)&&previous){startMessage(previous.to,previous.from);}
-      return;
-    }
-    if(inline?.kind!=="draft"&&selection){
-      const previous=selection.kind==="edge"?graph.edges.find(e=>e.id===selection?.id):null;
-      const from=previous?.to??(selection.kind==="node"?selection.id:null);
-      if(from&&graph.nodes.length>=2&&finishInline(true,true)){startMessage(from,previous?.from);return;}
-    }
-  }
-  if(inline?.kind==="message"){finishInline(false);return;}
-  if(inline?.kind==="edge"){finishInline(true);return;}
-  const pending=inline?.kind==="draft"?inline:null;
-  const selected=selection?.kind==="node"?selection.id:null;
-  if(!pending&&!selected&&graph.nodes.length&&selection?.kind==="edge")return;
-  let from;
-  try{
-    if(branch){from=pending?pending.from:selected?branchSource(selected):null;}
-  }catch(error){
-    status("status",errorText(error),true);return;
-  }
-  if(pending&&!["start","end"].includes(pending.nodeKind)&&!$("inlineText").value.trim()){
-    if(branch){
-      finishInline(false);startDraft(from,pending.nodeKind);
-    }else{
-      finishInline(false);
-    }
-    return;
-  }
-  if(!finishInline(true,true))return;
-  if(pending?.nodeKind==="end")return;
-  if(pending?.nodeKind==="start"&&pending.from)return;
-  if(!branch){from=selection?.kind==="node"?selection.id:null;}
-  const committed=selection?.kind==="node"?graph.nodes.find(n=>n.id===selection?.id):null;
-  const kind=pending?.nodeKind==="start"?"state":pending?.nodeKind??committed?.kind;
-  if(graph.type==="sequence"&&graph.nodes.length>=2&&from){startMessage(from);return;}
-  startDraft(graph.type==="sequence"?null:from,kind);
+  if(mode!=="diagram"||!graph||pointer.drag)return;
+  continueInput(graph,inline,selection,field.value,branch,{
+    finishInline,startDraft,startMessage,current:()=>({graph,selection}),
+    error:error=>status("status",errorText(error),true),
+  });
 }
 /** @brief Position inline editing and Node Well, and update the unified toolbar actions. */
 function positionDrawingControls(){
-  const input=$("inlineText"),well=$("nodeWell");
+  const well=$("nodeWell");
   if(mode!=="diagram"||!graph||session.awaitingFile){
     setContext(initialContext);return;
   }
@@ -634,31 +521,10 @@ function positionDrawingControls(){
   const map=selection?.kind==="node"||inline?rectangles():null;
   const rect=draft?.rect??(selection?.kind==="node"?map?.get(selection.id):null);
   const sw=surface.clientWidth,sh=surface.clientHeight;
-  if(inline){input.rows=Math.min(inline.members?12:6,Math.max(inline.members?3:1,input.value.split("\n").length));}
-  if(inline?.kind==="draft"||inline?.kind==="node"){
-    const r=inline.kind==="draft" ? inline.rect : map?.get(inline.id);
-    if(r){
-      const w=Math.min(sw,Math.max(120,r.w*view.scale-12));
-      const headerHeight=36+(r.node.label.split("\n").length-1)*16;
-      const y=inline.members?r.y+(headerHeight+r.h)/2:r.node.kind==="class"?r.y+20:r.y+r.h/2;
-      input.style.width=w+"px";
-      input.style.left=Math.max(0,Math.min(sw-w,(r.x+r.w/2-view.x)*view.scale-w/2))+"px";
-      input.style.top=Math.max(0,Math.min(sh-input.offsetHeight,(y-view.y)*view.scale-input.offsetHeight/2))+"px";
-    }
-  }
-  if(map&&(inline?.kind==="edge"||inline?.kind==="message")){
-    const points=inline.kind==="message"?messagePath(inline,map):geometry.diagramPaths(graph,map,session.document.routes).get(inline.id);
-    if(points){
-      const p=midpoint(points),w=Math.min(sw,Math.max(160,Math.min(360,sw-16)));
-      input.style.width=w+"px";
-      input.style.left=Math.max(0,Math.min(sw-w,(p.x-view.x)*view.scale-w/2))+"px";
-      input.style.top=Math.max(0,Math.min(sh-input.offsetHeight,(p.y-view.y)*view.scale-input.offsetHeight/2))+"px";
-      const target=$("messageTarget");
-      if(inline.kind==="message"){
-        target.style.left=input.style.left;target.style.width=input.style.width;
-        target.style.top=Math.max(0,Math.min(sh-target.offsetHeight,parseFloat(input.style.top)+input.offsetHeight+8))+"px";
-      }
-    }
+  if(inline){
+    const points=map&&(inline.kind==="edge"||inline.kind==="message")?
+      (inline.kind==="message"?messagePath(inline,map):geometry.diagramPaths(graph,map,session.document.routes).get(inline.id)??null):null;
+    field.position(inline,map,points,view,sw,sh);
   }
   const empty=!graph.nodes.length&&!draft;
   const x=rect?(rect.x+rect.w-view.x)*view.scale:sw/2;
@@ -761,13 +627,9 @@ function startInline(kind: Selection["kind"],id: string,members=false){
     const p=midpoint(points);
     reveal({x:p.x,y:p.y,w:0,h:0});
   }
-  const input=$("inlineText");
-  input.hidden=false;input.placeholder=members?"属性・操作":kind==="edge"?"メッセージ・ラベル":"";
-  input.value=members&&"members" in item?item.members.join("\n"):item.label;
-  input.toggleAttribute("data-members",members);
-  input.maxLength=members?MAX_SOURCE:1000;
-  input.enterKeyHint=members?"enter":"next";
-  inline={kind,id,members};positionDrawingControls();input.focus({preventScroll:true});input.select();
+  field.show(members&&"members" in item?item.members.join("\n"):item.label,
+    members?"属性・操作":kind==="edge"?"メッセージ・ラベル":"",members);
+  inline={kind,id,members};positionDrawingControls();field.focus(true);
 }
 /** @brief Read the draft after an editor action may have replaced it. */
 function currentInline(): Inline | null {
@@ -781,78 +643,28 @@ function currentInline(): Inline | null {
  */
 function finishInline(commit: boolean,retry=false){
   if(!inline)return true;
-  const target=inline,input=$("inlineText"),value=input.value;
-  inline=null;input.hidden=true;input.placeholder="";input.removeAttribute("data-members");input.maxLength=1000;input.enterKeyHint="next";$("messageTarget").hidden=true;
-  let success=true;
-  if(commit){
-    if(target.kind==="message"){
-      if(value.trim()){
-        success=edit(g=>{const id="e"+g.edges.length;g.edges.push({id,from:target.from,to:target.to,op:target.op,label:value.trim()});selection={kind:"edge",id};});
-      }
-    }else if(target.kind==="draft"){
-      if(["start","end"].includes(target.nodeKind)?retry:!!value.trim()){
-        success=commitDraft(target,value.trim());
-      }
-    }else{
-      success=edit(g=>{
-        const item=(target.kind==="node"?g.nodes:g.edges).find(n=>n.id===target.id);
-        if(item&&!("kind" in item && ["start","end"].includes(item.kind))){
-          if(target.members&&"members" in item){item.members=value.split(/\r?\n/).filter(line=>line.trim());}
-          else{item.label=value;}
-        }
-      });
-    }
-  }
+  const target=inline,value=field.value;
+  inline=null;field.close();
+  const success=commitInput(target,value,commit,retry,{edit,commitDraft,select:next=>{selection=next;}});
   if(!success&&retry){
     if(target.kind==="message"){
       startMessage(target.from,target.to);
       const pending = currentInline();
-      if (pending?.kind === "message") {pending.op=target.op;}input.value=value;render();
+      if (pending?.kind === "message") {pending.op=target.op;}field.value=value;render();
     }else if(target.kind==="draft"){
-      inline=target;input.hidden=false;input.placeholder=graph ? NODE_NAMES[graph.type][target.nodeKind] : "";input.value=value;render();input.focus({preventScroll:true});
+      inline=target;field.show(value,graph ? NODE_NAMES[graph.type][target.nodeKind] : "");render();field.focus();
     }else{
-      startInline(target.kind,target.id,target.members);input.value=value;positionDrawingControls();
+      startInline(target.kind,target.id,target.members);field.value=value;positionDrawingControls();
     }
   }else{
     controls();render();
   }
   return success;
 }
-$("inlineText").addEventListener("blur",event=>{if(inline?.kind==="message"&&event.relatedTarget===$("messageTarget"))return;finishInline(true);}, {signal: bindings.signal});
-$("inlineText").addEventListener("input",()=>positionDrawingControls(), {signal: bindings.signal});
-$("inlineText").addEventListener("keydown",event=>{
-  if(event.isComposing||event.keyCode===229)return;
-  if(event.repeat){if(event.key==="Enter"){event.preventDefault();}return;}
-  if(event.key==="Escape"){
-    event.preventDefault();finishInline(false);return;
-  }
-  if(event.key==="F2"||event.key==="Enter"&&(event.ctrlKey||event.metaKey)){
-    event.preventDefault();finishInline(true,true);return;
-  }
-  if(inline?.members&&!event.altKey)return;
-  if(event.key==="Tab"&&inline?.kind==="message"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
-    event.preventDefault();const target=$("messageTarget"),n=target.options.length;
-    changeMessageTarget(target.options[(target.selectedIndex+(event.shiftKey?n-1:1))%n].value);return;
-  }
-  if(event.key==="Tab"&&inline?.kind==="edge"&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
-    event.preventDefault();cycleEdge(event.shiftKey);return;
-  }
-  if(event.key==="Tab"&&["draft","node"].includes(inline?.kind ?? "")&&!event.ctrlKey&&!event.metaKey&&!event.altKey){
-    event.preventDefault();cycleDraft(event.shiftKey);return;
-  }
-  if(event.key==="Enter"&&event.altKey&&!event.ctrlKey&&!event.metaKey){
-    event.preventDefault();
-    const input=$("inlineText");
-    if(input.value.length-(input.selectionEnd-input.selectionStart)<input.maxLength){
-      input.setRangeText("\n",input.selectionStart,input.selectionEnd,"end");positionDrawingControls();
-    }
-    return;
-  }
-  if(inline?.members)return;
-  if(event.key==="Enter"){
-    event.preventDefault();continueDrawing(event.shiftKey);
-  }
-}, {signal: bindings.signal});
+const field=createInlineField($("inlineText"),$("messageTarget"),bindings.signal,{
+  current:currentInline,finish:finishInline,position:positionDrawingControls,changeTarget:changeMessageTarget,
+  cycleEdge,cycleDraft,continueDrawing,
+});
 function toggleRoute(){
   if(sourceOnly){status("status","接続経路の設定はJSONに保存してください。",true);return;}
   if(selection?.kind!=="edge"||!graph||graph.type==="sequence"||mode!=="diagram"||pointer.drag||inline)return;
@@ -905,6 +717,7 @@ async function openDocument(file: File) {
   if (!host.readFile) return;
   try {
     const value = await host.readFile(file);
+    if(bindings.signal.aborted)return;
     const next = file.name.toLowerCase().endsWith(".json") ? project(JSON.parse(value)) : project({version: 3, source: value});
     session.flush();
     if (!confirm("現在の図面を置き換えますか？")) return;
@@ -913,7 +726,7 @@ async function openDocument(file: File) {
     rebuild();
     if (!graph) setMode("mermaid");
   } catch (error) {
-    status("status", errorText(error), true);
+    if(!bindings.signal.aborted)status("status", errorText(error), true);
   }
 }
 
@@ -936,14 +749,18 @@ function exportCsv(){
   host.exportFile("state-transitions.csv","text/csv;charset=utf-8",transitionCsv(transitionTable(graph),activeTransitionNotes()));
 }
 function exportSource(){session.flush();host.exportFile("sadamaru.mmd","text/plain;charset=utf-8",session.document.source);}
-function exportSvg(){try{host.exportFile("sadamaru.svg","image/svg+xml",exportDrawing().source);}catch(error){status("status",errorText(error),true);}}
+function exportSvg(){try{host.exportFile("sadamaru.svg","image/svg+xml",currentDrawing().source);}catch(error){status("status",errorText(error),true);}}
 async function copyPng(){
-  if(copying||mode!=="diagram")return;copying=true;controls();
+  if(copying||mode!=="diagram"||!graph?.nodes.length)return;copying=true;controls();
   try{
-    if(!navigator.clipboard?.write||typeof ClipboardItem!=="function")throw Error("PNGコピー非対応のブラウザです。");
-    const blob=png(exportDrawing());blob.catch(()=>{});await navigator.clipboard.write([new ClipboardItem({"image/png":blob})]);status("status","PNGをコピーしました。");
-  }catch(error){status("status","PNGコピー失敗: "+(errorText(error)??"許可を確認してください。"),true);}
-  finally{copying=false;controls();}
+    await copyDrawingPng(currentDrawing);
+    if(!bindings.signal.aborted)status("status","PNGをコピーしました。");
+  }catch(error){
+    if(!bindings.signal.aborted)status("status","PNGコピー失敗: "+errorText(error),true);
+  }finally{
+    copying=false;
+    if(!bindings.signal.aborted)controls();
+  }
 }
 document.addEventListener("keydown",e=>{
   if (!(e.target instanceof Node) || (e.target !== document.body && !root.contains(e.target))) return;
@@ -971,7 +788,7 @@ document.addEventListener("keydown",e=>{
   if(e.key==="Delete"){e.preventDefault();remove();}
   if(e.key==="F2"&&selection){e.preventDefault();startInline(selection.kind,selection.id,e.shiftKey);}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="d"){e.preventDefault();duplicate();}
-  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();$("pngCopy").click();}
+  if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==="c"){e.preventDefault();void copyPng();}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();restore(e.shiftKey?"redo":"undo");}
   if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if (hosted) {saveDocument();} else {exportJson();}}
   if(e.key==="Escape"){pointer.cancel();selection=null;render();controls();}
@@ -1051,15 +868,11 @@ if(sourceOnly){
 host.start({
   load:loadProject,
   status:(message,error=false)=>status("status",message,error),
-  conflict:()=>{$("saveWarning").hidden=false;}
+  conflict:()=>{if(!bindings.signal.aborted){saveWarning=true;notifyView();}}
 });
-const recoveryOriginal = host.recoveryOriginal?.();
-if (recoveryOriginal !== undefined) {
-  const button = $("saveRecoveryOriginal");
-  button.hidden = false;
-  button.addEventListener("click", () => {
-    host.exportFile("sadamaru-recovery.json", "application/json", recoveryOriginal);
-  }, {signal: bindings.signal});
+recoveryOriginal=host.recoveryOriginal?.();
+function exportRecovery(){
+  if(recoveryOriginal!==undefined)host.exportFile("sadamaru-recovery.json","application/json",recoveryOriginal);
 }
 rebuild();
 
@@ -1088,7 +901,7 @@ return {
   newDocument,
   openDocument,
   saveDocument,
-  exportJson, exportSource, exportCsv, exportSvg, copyPng,
+  exportJson, exportSource, exportCsv, exportSvg, copyPng, exportRecovery,
   changeType, zoomBy:factor=>zoomAt(view.scale*factor), resetZoom, fitDrawing, resetLayout,
   duplicate, remove, toggleRoute, continueDrawing, pickShape, pickEdge, toggleMenu, closeMenus, preserveInline,
   saveNote: saveTableNote, layout:()=>{if(graph&&mode==="diagram"){viewport();}},

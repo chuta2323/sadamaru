@@ -3,6 +3,7 @@
 import {useLayoutEffect, type Ref, type RefObject} from 'react';
 import type {WorkspaceCommands, WorkspaceView, WorkspaceMenu} from '../application/workspace-view.ts';
 import {Footer} from './Footer.tsx';
+import {InlineField} from './InlineField.tsx';
 import {ShapePalette, EdgePalette} from './Palettes.tsx';
 import {TransitionWorkspace} from './TransitionWorkspace.tsx';
 
@@ -121,8 +122,7 @@ export function Workspace({view, canvasRef, commands}: {
         </div>
         <div id="surface">
 <svg ref={canvasRef} id="canvas" tabIndex={0} xmlns="http://www.w3.org/2000/svg" aria-label="編集図面"></svg>
-<textarea id="inlineText" rows={1} maxLength={1000} aria-label="図面の文字を直接編集" autoComplete="off" autoCapitalize="off" spellCheck="false" enterKeyHint="next" hidden></textarea>
-<select id="messageTarget" aria-label="メッセージの接続先" hidden></select>
+<InlineField/>
 <button id="nodeWell" onPointerDown={event=>event.preventDefault()} onClick={()=>commands.current?.continueDrawing()} type="button" aria-label="接続先の図形を追加" title="接続先の図形を追加 (Enter)" hidden={!view.context.well}>+</button>
 <div id="invalidDrawing" role="status" hidden={view.editable}>GUI未対応の構文です。Mermaid画面でコードとプレビューを確認してください。</div>
 
@@ -134,15 +134,15 @@ export function Workspace({view, canvasRef, commands}: {
 <section id="codePanel" className="code">
 <label htmlFor="source">Mermaid</label>
 <textarea id="source" value={view.source} onChange={event => commands.current?.changeSource(event.target.value)} disabled={view.sourceDisabled} spellCheck="false" autoCapitalize="off" autoCorrect="off" aria-label="Mermaidコード"></textarea>
-<div id="codeStatus" role="status"></div></section>
+<div id="codeStatus" role="status" className={view.messages.codeStatus.error?"error":undefined}>{view.messages.codeStatus.text}</div></section>
 <section className="previewPanel" aria-label="Mermaid公式プレビュー">
 <div className="previewHeader">
 <span>Mermaid Preview</span>
-<span id="previewStatus" role="status"></span></div>
+<span id="previewStatus" role="status" className={view.messages.previewStatus.error?"error":undefined}>{view.messages.previewStatus.text}</span></div>
 <iframe id="official" title="Mermaid公式プレビュー" sandbox="allow-scripts"></iframe></section></section>
   </section>
   
-<Footer/>
+<Footer view={view} commands={commands}/>
 </main>
 <dialog id="helpDialog" aria-labelledby="helpHeading">
 <div className="dialog-head">

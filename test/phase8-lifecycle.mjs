@@ -30,8 +30,15 @@ export async function verifyLifecycle(browser,base) {
     await page.locator('#diagramMode').click();
     const after = await page.evaluate(()=>structuredClone(window.phase8Counters));
     assert.equal(after.updates.filter(value=>value.includes('A[New]')).length,1);
-    await page.evaluate(()=>window.unmountPhase8());
+    await page.locator('#file').setInputFiles({name:'late.json',mimeType:'application/json',buffer:Buffer.from('{}')});
+    await page.waitForFunction(()=>window.phase8Counters.reads===1);
+    let dialogs=0;
+    page.on('dialog',dialog=>{dialogs++;void dialog.accept();});
+    await page.evaluate(()=>{window.unmountPhase8();window.resolvePhase8Read();});
+    await page.waitForTimeout(250);
+    assert.equal(dialogs,0,'a disposed editor must not prompt for late file replacement');
     assert.equal(await page.evaluate(()=>window.phase8Counters.disposals),2);
+    assert.ok(!(await page.evaluate(()=>window.phase8Counters.updates)).some(value=>value.includes('Late --> File')));
     console.log('PASS Phase 8 real controller unmount, timer cancellation, remount and single update');
   } finally {
     await context.close();

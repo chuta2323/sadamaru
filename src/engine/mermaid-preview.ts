@@ -5,10 +5,10 @@ const LOAD_TIMEOUT=20000;
 
 /** @brief Create a lazy, network-isolated preview controller.
  * @param [in] frame Sandboxed iframe.
- * @param [in] status Preview status element.
+ * @param [in] status Publish preview status.
  * @return Controller with render(source).
  */
-export function createPreview(frame: HTMLIFrameElement, status: HTMLElement, signal: AbortSignal){
+export function createPreview(frame: HTMLIFrameElement, status: (message:string,error?:boolean)=>void, signal: AbortSignal){
   let source = "";
   let sent: string | null = null, bundle: string | null = null;
   let ready = false, loading = false;
@@ -18,7 +18,7 @@ export function createPreview(frame: HTMLIFrameElement, status: HTMLElement, sig
    */
   function fail(message: string){
     clearTimeout(timeout);timeout=undefined;bundle=null;loading=false;ready=false;sent=null;
-    frame.removeAttribute("srcdoc");status.textContent=message;status.classList.add("error");
+    frame.removeAttribute("srcdoc");status(message,true);
   }
   /** @brief Send the latest source to the initialized renderer. */
   function send(){
@@ -28,13 +28,14 @@ export function createPreview(frame: HTMLIFrameElement, status: HTMLElement, sig
   }
   /** @brief Fetch the cached shell and renderer from the controlled parent page. */
   async function load(){
-    loading=true;status.textContent="読み込み中…";status.classList.remove("error");
+    loading=true;status("読み込み中…");
     try{
       const localPreview=document.querySelector<HTMLMetaElement>('meta[name="sadamaru-preview"]')?.content;
       const localBundle=document.querySelector<HTMLMetaElement>('meta[name="sadamaru-bundle"]')?.content;
       const responses=await Promise.all([fetch(localPreview || PREVIEW_URL, {signal}), fetch(localBundle || BUNDLE_URL, {signal})]);
       if(responses.some(response=>!response.ok))throw Error("同梱ファイルがありません。");
       const [html,js]=await Promise.all(responses.map(response=>response.text()));
+      if(signal.aborted)return;
       if(!js.trim())throw Error("Mermaid本体が空です。");
       bundle=js;timeout=setTimeout(()=>fail("初期化がタイムアウトしました。Mermaid画面を開き直してください。"),LOAD_TIMEOUT);frame.srcdoc=html;
     }catch(error){
@@ -49,7 +50,7 @@ export function createPreview(frame: HTMLIFrameElement, status: HTMLElement, sig
     if(data?.kind==="ready"&&loading&&bundle!==null){
       frame.contentWindow?.postMessage({kind:"initialize",bundle},"*");bundle=null;
     }else if(data?.kind==="renderer-ready"&&loading){
-      clearTimeout(timeout);timeout=undefined;ready=true;loading=false;status.textContent="11.16.1";send();
+      clearTimeout(timeout);timeout=undefined;ready=true;loading=false;status("11.16.1");send();
     }else if(data?.kind==="renderer-error"&&loading){
       fail("初期化失敗: "+String(data.message??"不明なエラー"));
     }
