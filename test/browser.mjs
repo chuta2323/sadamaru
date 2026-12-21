@@ -7,6 +7,8 @@ import {extname, resolve, sep} from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {chromium} from 'playwright';
+import {verifyPhase8} from './phase8-regression.mjs';
+import {measureBaseline} from './phase8-baseline.mjs';
 
 const ROOT = resolve('dist');
 const URL_BASE = 'http://127.0.0.1:8765';
@@ -38,6 +40,7 @@ try {
   assert.equal(code, 0, 'existing diagram, layout, exports, offline and recovery behaviors');
 
   const browser = await chromium.launch({headless: true, executablePath: process.env.SADAMARU_CHROMIUM});
+  try { await measureBaseline(browser, URL_BASE + "/one/", "sadamaru"); await verifyPhase8(browser, URL_BASE); } catch (error) { await browser.close(); throw error; }
   try {
     const context = await browser.newContext();
     const page = await context.newPage();

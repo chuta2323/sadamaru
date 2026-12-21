@@ -1,0 +1,93 @@
+/** @file @brief Verify pending edits, canceled gestures and storage errors before refactoring. */
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+
+/**
+ * @brief Exercise a fresh document and ensure the host stays authoritative.
+ * @param [in] browser Chromium instance.
+ * @param [in] base Static server origin.
+ */
+export async function verifyPhase8(browser, base) {
+  const context = await browser.newContext({viewport: {width: 1280, height: 800}});
+  try {
+    const page = await context.newPage();
+    const key = 'sadamaru:editor:/one/';
+    const initial = {version: 3, source: 'flowchart TD\n A[Start] --> B[End]', positions: {A:{x:100,y:100},B:{x:100,y:220}}, labels:{}, routes:{}};
+    await page.addInitScript(({key, initial}) => {
+      localStorage.setItem(key, JSON.stringify(initial));
+      const original = Storage.prototype.setItem;
+      window.failWrite = false;
+      Storage.prototype.setItem = function(name, value) {
+        if (window.failWrite && name === key) throw new DOMException('Test quota', 'QuotaExceededError');
+        original.call(this, name, value);
+      };
+    }, {key, initial});
+    await page.goto(base + '/one/');
+    const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+    const node = page.locator('#canvas [data-node="A"]');
+    await node.waitFor();
+    await page.waitForFunction(async key => (await navigator.locks.query()).held.some(lock => lock.name === key), key);
+    const before = await read();
+    await page.locator('#mermaidMode').click();
+    const source = page.locator('#source');
+    const updated = initial.source.replace('Start', 'Committed');
+    // Two input events and the command occur in a single browser task, before the debounce expires.
+    await source.evaluate((element, value) => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+      for (const next of [value + ' ', value]) {
+        set.call(element, next);
+        element.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+      document.querySelector('#diagramMode').click();
+    }, updated);
+    await node.getByText('Committed', {exact:true}).waitFor();
+    assert.equal((await read()).source, updated);
+    await page.waitForTimeout(300);
+    await page.locator('#undo').click();
+    assert.deepEqual(await read(), before);
+    await page.locator('#redo').click();
+    assert.equal((await read()).source, updated);
+
+    const stable = await read();
+    for (const type of ['pointercancel', 'lostpointercapture']) {
+      await page.locator('#zoom').click();
+      const box = await node.boundingBox();
+      const x = box.x + box.width / 2, y = box.y + box.height / 2;
+      await page.evaluate(() => {
+        document.addEventListener('pointerdown', event => {window.testPointer = event.pointerId;}, {once:true, capture:true});
+      });
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 35, y + 22, {steps: 5});
+      await page.locator('#canvas').evaluate((canvas, type) => {
+        canvas.dispatchEvent(new PointerEvent(type, {pointerId: window.testPointer, bubbles:true}));
+      }, type);
+      await page.mouse.up();
+      assert.deepEqual(await read(), stable);
+    }
+    await page.locator('#undo').click();
+    assert.deepEqual(await read(), before, 'canceled gestures do not insert history');
+    await page.locator('#redo').click();
+
+    await page.locator('#mermaidMode').click();
+    await source.fill('not a supported diagram');
+    await page.locator('#diagramMode').click();
+    assert.equal((await read()).source, 'not a supported diagram');
+    await page.locator('#mermaidMode').click();
+    await page.evaluate(() => {window.failWrite = true;});
+    const lastSaved = await read();
+    const rescued = updated.replace('Committed', 'Rescue');
+    await source.fill(rescued);
+    await page.locator('#diagramMode').click();
+    await node.getByText('Rescue', {exact:true}).waitFor();
+    assert.deepEqual(await read(), lastSaved);
+    await page.getByText('自動保存できません。JSONで保存してください。', {exact:true}).waitFor();
+    await page.locator('#exportMenu').click();
+    const download = page.waitForEvent('download');
+    await page.locator('#save').click();
+    assert.equal(JSON.parse(await readFile(await (await download).path(), 'utf8')).source, rescued);
+    console.log('PASS Phase 8 pending source, invalid source, canceled gestures, quota failure and JSON rescue');
+  } finally {
+    await context.close();
+  }
+}
