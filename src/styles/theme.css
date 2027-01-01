@@ -105,7 +105,7 @@ dialog::backdrop{background:#0008}
   footer{padding:5px 2px;gap:4px;flex-wrap:wrap;font-size:10px}
   #status{text-align:left;font-size:11px}
 }
-@media(pointer:coarse){
+@media(pointer:coarse),(max-width:760px){
   header .icon-button,.zoom .icon-button,#zoom{min-height:44px;min-width:44px}
 }
 @media(max-width:500px){
@@ -114,11 +114,11 @@ dialog::backdrop{background:#0008}
 }
 @media(max-width:370px){
   .logo{font-size:17px}
-  header .icon-button,.zoom .icon-button{min-width:38px}
+  .header-actions .icon-button,.zoom .icon-button{min-width:38px}
 }
 @media(max-height:480px){
   .brand-row,.workspace-bar,footer{padding-block:0;min-height:0}
-  header .icon-button,.zoom .icon-button,#zoom{min-height:34px}
+  .header-actions .icon-button,.zoom .icon-button,#zoom{min-height:34px}
 }
 
 .transition-workspace{display:flex;flex-direction:column;min-height:0;min-width:0}
