@@ -26,6 +26,16 @@ export async function verifyPhase8(browser, base) {
     const read = () => page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
     const node = page.locator('#canvas [data-node="A"]');
     await node.waitFor();
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({width, height: 800});
+      const controls = page.locator('header .brand-row #pngCopy, header .workspace-bar #shortcutHelp, footer #fit, footer #plus');
+      assert.equal(await controls.count(), 4);
+      for (const control of await controls.all()) {
+        const box = await control.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= width && box.y + box.height <= 800);
+      }
+      assert.ok(await page.locator('#surface').evaluate(surface => surface.clientHeight > 400));
+    }
     await page.waitForFunction(async key => (await navigator.locks.query()).held.some(lock => lock.name === key), key);
     const before = await read();
     // Delay the second pointerup handler's clock, independently of input arrival time.
@@ -69,6 +79,8 @@ export async function verifyPhase8(browser, base) {
     assert.deepEqual(await read(), before);
     console.log('PASS Phase 8 delayed double-tap edit, save and single-step history');
     await page.locator('#mermaidMode').click();
+    assert.ok(await page.locator('footer .zoom').isHidden());
+    assert.ok(await page.locator('#pngCopy').isHidden());
     const source = page.locator('#source');
     const updated = initial.source.replace('Start', 'Committed');
     // Two input events and the command occur in a single browser task, before the debounce expires.
