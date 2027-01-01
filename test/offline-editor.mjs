@@ -94,6 +94,8 @@ try{
   assert.equal(await page.locator("#save").isVisible(),true);
   assert.equal(await page.locator("#sourceSave").isVisible(),true);
   assert.equal(await page.locator("#svgSave").isVisible(),true);
+  await page.locator("#copyMenu").click();
+  assert.equal(await page.locator("#exportPanel").isVisible(),false);
   assert.equal(await page.locator("#pngCopy").isVisible(),true);
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#exportPanel").isVisible(),false);
@@ -619,7 +621,7 @@ try{
   }
   await page.setViewportSize({width:1280,height:800});
   // Context controls expose only applicable actions; detailed text is edited directly.
-  await page.locator("#mermaidMode").click();
+  assert.ok(await source.isVisible());
   await source.fill(diagrams[1][0]);
   await page.locator("#diagramMode").click();
   await page.locator("#canvas").getByText("OfflineClass",{exact:true}).click();
