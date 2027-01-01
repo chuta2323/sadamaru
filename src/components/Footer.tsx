@@ -11,7 +11,7 @@ export function Footer({view,commands}:{view:WorkspaceView;commands:React.RefObj
 <span id="status" role="status" className={view.messages.status.error?"error":undefined}>{view.messages.status.text}</span>
 <span>Ver.{import.meta.env.PACKAGE_VERSION} · <a href="https://github.com/chuta2323/sadamaru/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a></span>
 </div>
-<div className="zoom" role="group" aria-label="表示設定" hidden={view.mode!=="diagram"}>
+<div id="drawingTools" className="zoom" role="group" aria-label="表示設定" hidden={view.mode!=="diagram"}>
 <button id="fit" onClick={()=>commands.current?.fitDrawing()} disabled={!view.editable} type="button" className="icon-button" aria-label="全体表示" title="全体表示" >
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
 <button type="button" id="zoom" onClick={()=>commands.current?.resetZoom()} title="倍率・位置をリセット" aria-label="倍率・位置をリセット">100%</button>
