@@ -16,6 +16,7 @@ export function browserHost(): EditorHost {
   let blocked = false;
   let declinedRecovery = false;
   let initialSnapshot: string | undefined;
+  let writerRequest: symbol | undefined;
   let releaseWriter: (() => void) | undefined;
   let callbacks: Parameters<EditorHost['start']>[0];
 
@@ -37,9 +38,12 @@ export function browserHost(): EditorHost {
 
   /** @brief Hold the writer lock while this page is active. */
   function acquireLock() {
-    if (!navigator.locks || blocked) return;
+    if (!navigator.locks || blocked || writerRequest) return;
+    // A delayed result must not affect the next visit after a history restore.
+    const request = Symbol();
+    writerRequest = request;
     void navigator.locks.request(key, {ifAvailable: true}, async lock => {
-      if (events.signal.aborted) return;
+      if (writerRequest !== request || blocked) return;
       if (!lock) {
         blocked = true;
         callbacks.conflict();
@@ -48,11 +52,16 @@ export function browserHost(): EditorHost {
       writable = true;
       persist();
       await new Promise<void>(resolve => { releaseWriter = resolve; });
-    }).catch(() => callbacks.conflict());
+    }).catch(() => {
+      if (writerRequest !== request || blocked) return;
+      blocked = true;
+      callbacks.conflict();
+    });
   }
 
   /** @brief Release the writer when the page is cached or closed. */
   function release() {
+    writerRequest = undefined;
     if (releaseWriter) {
       writable = false;
       releaseWriter();
