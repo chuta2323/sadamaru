@@ -19,7 +19,7 @@ export function Workspace({view, canvasRef, commands}: {
   return <>
 <main className="wrap">
   <section className="shell" aria-label="エディター">
-    <section id="workspace" hidden={view.mode!=="diagram"} className="panel drawing" role="tabpanel" aria-labelledby="diagramMode">
+    <section id="workspace" hidden={view.mode!=="diagram"} className="panel drawing" role="region" aria-label="作図">
       <div className="canvas-area">
         <div className="drawing-dock">
         <div id="drawingActions" className="floating-actions" role="group" aria-label="編集操作">
@@ -58,8 +58,8 @@ export function Workspace({view, canvasRef, commands}: {
         </div>
       </div>
     </section>
-    <section id="tableWorkspace" className="panel transition-workspace" role="tabpanel" aria-labelledby="tableMode" hidden={view.mode!=="table"}>{view.table&&<TransitionWorkspace {...view.table} save={(target,text,revision)=>commands.current?.saveNote(target,text,revision)}/>}</section>
-    <section id="mermaidWorkspace" role="tabpanel" aria-labelledby="mermaidMode" hidden={view.mode!=="mermaid"}>
+    <section id="tableWorkspace" className="panel transition-workspace" role="region" aria-label="状態遷移表" hidden={view.mode!=="table"}>{view.table&&<TransitionWorkspace {...view.table} save={(target,text,revision)=>commands.current?.saveNote(target,text,revision)}/>}</section>
+    <section id="mermaidWorkspace" role="region" aria-label="Mermaidコードとプレビュー" hidden={view.mode!=="mermaid"}>
 <section id="codePanel" className="code">
 <label htmlFor="source">Mermaid</label>
 <textarea id="source" value={view.source} onChange={event => commands.current?.changeSource(event.target.value)} disabled={view.sourceDisabled} spellCheck="false" autoCapitalize="off" autoCorrect="off" aria-label="Mermaidコード"></textarea>
@@ -78,32 +78,21 @@ export function Workspace({view, canvasRef, commands}: {
 <button id="closeHelp" type="button" className="icon-button" aria-label="閉じる" title="閉じる" >
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <path d="m6 6 12 12M18 6 6 18"/></svg></button></div>
-<dl>
-<dt>接続先を追加</dt>
-<dd>Enter</dd>
-<dt>分岐／シーケンス図の参加者追加</dt>
-<dd>Shift + Enter</dd>
-<dt>選択・編集中の図形／接続線の種類を変更</dt>
-<dd>Tab / Shift + Tab</dd>
-<dt>編集中の文字を改行</dt>
-<dd>Alt・Option + Enter</dd>
-<dt>図形・接続線の直接編集</dt>
-<dd>F2 / ダブルクリック</dd>
-<dt>クラスの属性・操作を編集</dt>
-<dd>Shift + F2 / 下段をダブルクリック</dd>
-<dt>入力確定</dt>
-<dd>Ctrl・Cmd + Enter</dd>
-<dt>入力を破棄・選択解除</dt>
-<dd>Esc</dd>
-<dt>複製</dt>
-<dd>Ctrl・Cmd + D</dd>
-<dt>削除</dt>
-<dd>Delete</dd>
-<dt>元に戻す / やり直す</dt>
-<dd>Ctrl・Cmd + Z / Shift + Z</dd>
-<dt>JSON保存</dt>
-<dd>Ctrl・Cmd + S</dd>
-<dt>PNGコピー</dt>
-<dd>Ctrl・Cmd + Shift + C</dd></dl></dialog>
+<p>Macでは Ctrl を ⌘、Alt を Option に読み替えてください。</p>
+<table><thead><tr><th scope="col">操作</th><th scope="col">キー</th></tr></thead><tbody>
+<tr><th scope="row">接続先を追加</th><td><kbd>Enter</kbd></td></tr>
+<tr><th scope="row">分岐／シーケンス図の参加者追加</th><td><kbd>Shift + Enter</kbd></td></tr>
+<tr><th scope="row">選択・編集中の図形／接続線の種類を変更</th><td><kbd>Tab</kbd> / <kbd>Shift + Tab</kbd></td></tr>
+<tr><th scope="row">編集中の文字を改行</th><td><kbd>Alt + Enter</kbd></td></tr>
+<tr><th scope="row">図形・接続線の直接編集</th><td><kbd>F2</kbd> / ダブルクリック</td></tr>
+<tr><th scope="row">クラスの属性・操作を編集</th><td><kbd>Shift + F2</kbd> / 下段をダブルクリック</td></tr>
+<tr><th scope="row">入力確定</th><td><kbd>Ctrl + Enter</kbd></td></tr>
+<tr><th scope="row">入力を破棄・選択解除</th><td><kbd>Esc</kbd></td></tr>
+<tr><th scope="row">複製</th><td><kbd>Ctrl + D</kbd></td></tr>
+<tr><th scope="row">削除</th><td><kbd>Delete</kbd></td></tr>
+<tr><th scope="row">元に戻す</th><td><kbd>Ctrl + Z</kbd></td></tr>
+<tr><th scope="row">やり直す</th><td><kbd>Ctrl + Shift + Z</kbd></td></tr>
+<tr><th scope="row">保存</th><td><kbd>Ctrl + S</kbd></td></tr>
+<tr><th scope="row">PNGコピー</th><td><kbd>Ctrl + Shift + C</kbd></td></tr></tbody></table></dialog>
 </>;
 }
