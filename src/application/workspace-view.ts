@@ -3,7 +3,7 @@ import type {DiagramType, TransitionTable} from '../domain/model.ts';
 import type {NoteTarget, TransitionNote} from './transition-notes.ts';
 
 export type WorkspaceMode = 'diagram' | 'table' | 'mermaid';
-export type WorkspaceMenu = 'shapeMenu' | 'edgeMenu' | 'exportMenu';
+export type WorkspaceMenu = 'shapeMenu' | 'edgeMenu' | 'exportMenu' | 'copyMenu';
 
 export interface TableView {
   table: TransitionTable;
@@ -66,6 +66,9 @@ export interface WorkspaceCommands {
   exportRecovery(): void;
   exportCsv(): void;
   exportSvg(): void;
+  copyText(format: 'json' | 'mermaid' | 'csv' | 'svg'): Promise<void>;
+  printDocument(): void;
+  zoomTo(scale: number): void;
   copyPng(): Promise<void>;
   undo(): void;
   redo(): void;

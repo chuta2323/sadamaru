@@ -28,7 +28,7 @@ export async function verifyPhase8(browser, base) {
     await node.waitFor();
     for (const width of [320, 390, 768, 1280]) {
       await page.setViewportSize({width, height: 800});
-      const controls = page.locator('header .brand-row #pngCopy, header .workspace-bar #shortcutHelp, footer #fit, footer #plus');
+      const controls = page.locator('header .brand-row #print, header .workspace-bar #shortcutHelp, footer #fit, footer #plus');
       assert.equal(await controls.count(), 4);
       for (const control of await controls.all()) {
         const box = await control.boundingBox();
@@ -36,6 +36,16 @@ export async function verifyPhase8(browser, base) {
       }
       assert.ok(await page.locator('#surface').evaluate(surface => surface.clientHeight > 400));
     }
+    assert.equal(await page.locator('#diagramMode, #mermaidMode').count(), 1);
+    await page.locator('#zoomRange').fill('150');
+    assert.equal(await page.locator('#zoom').textContent(), '150%');
+    await page.locator('#zoom').click();
+    assert.equal(await page.locator('#zoomRange').inputValue(), '100');
+    await page.evaluate(() => {
+      window.print = () => { window.printedDiagram = !!document.querySelector('#printSheet svg'); };
+    });
+    await page.locator('#print').click();
+    assert.ok(await page.evaluate(() => window.printedDiagram && !document.querySelector('#printSheet')));
     await page.waitForFunction(async key => (await navigator.locks.query()).held.some(lock => lock.name === key), key);
     const before = await read();
     // Delay the second pointerup handler's clock, independently of input arrival time.

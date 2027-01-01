@@ -87,8 +87,22 @@ dialog{color:var(--ink);background:var(--surface);border:1px solid var(--line);b
 dialog::backdrop{background:#0008}
 .dialog-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
 .dialog-head h2{font-size:16px;margin:0}
-#helpDialog dl{display:grid;grid-template-columns:1fr auto;gap:10px;font-size:13px}
-#helpDialog dd{margin:0;text-align:right;color:var(--muted)}
+#helpDialog table{border-collapse:collapse;width:100%;font-size:13px;text-align:left}
+#helpDialog th,#helpDialog td{border-bottom:1px solid var(--line);padding:9px 6px}
+#helpDialog thead{color:var(--signal)}
+#helpDialog tbody th{font-weight:400}
+#helpDialog kbd{display:inline-block;padding:2px 5px;border:1px solid var(--line);border-radius:4px;background:var(--bg);font:12px system-ui}
+#zoomRange{width:110px;accent-color:var(--accent);cursor:pointer}
+@media(max-width:760px){#zoomRange{display:none}.header-actions .icon-button{gap:1px;padding:2px}}
+@media(max-width:370px){.header-actions .icon{width:15px}.header-actions button{font-size:11px}}
+#printSheet{display:none}
+@media print{
+  body:has(#printSheet){display:block;height:auto;overflow:visible;background:white;color:black}
+  body:has(#printSheet)>:not(#printSheet){display:none}
+  #printSheet{display:block}
+  #printSheet svg{width:100%;height:auto;max-height:95vh}
+  #printSheet pre{white-space:pre-wrap;overflow-wrap:anywhere}
+}
 @media(pointer:coarse){#canvas .node[data-active=true] .port{opacity:1}#nodeWell{width:44px;height:44px}}
 @media(max-width:760px){
   .brand-row,.workspace-bar{padding:3px 6px;gap:4px}
