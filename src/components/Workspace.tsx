@@ -19,78 +19,7 @@ export function Workspace({view, canvasRef, commands}: {
   return <>
 <main className="wrap">
   <section className="shell" aria-label="エディター">
-    <nav className="workspace-bar" aria-label="編集画面と履歴">
-      <div className="tabs" role="tablist" aria-label="編集画面">
-        <button id="diagramMode" type="button" className="icon-button" aria-label="UML作図" title="UML作図" role="tab" aria-selected={view.mode === "diagram"} aria-controls="workspace" aria-pressed={view.mode === "diagram"} onClick={() => commands.current?.selectMode("diagram")}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<rect x="8" y="2" width="8" height="6" rx="1"/>
-<path d="M12 8v6M6 16v-3h12v3"/>
-<rect x="2" y="16" width="8" height="6" rx="1"/>
-<rect x="14" y="16" width="8" height="6" rx="1"/></svg></button>
-        <button id="tableMode" type="button" className="icon-button" aria-label="状態遷移表" title="状態遷移表" role="tab" aria-selected={view.mode === "table"} aria-controls="tableWorkspace" aria-pressed={view.mode === "table"} onClick={() => commands.current?.selectMode("table")} hidden={!view.tableAvailable}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<rect x="3" y="4" width="18" height="16" rx="2"/>
-<path d="M3 9h18M3 14h18M10 4v16M16 4v16"/></svg></button>
-        <button id="mermaidMode" type="button" className="icon-button" aria-label="Mermaid" title="Mermaid" role="tab" aria-selected={view.mode === "mermaid"} aria-controls="mermaidWorkspace" aria-pressed={view.mode === "mermaid"} onClick={() => commands.current?.selectMode("mermaid")}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<path d="M3 18V6l5 6 5-6v12M18 6v12M15 15l3 3 3-3"/></svg></button>
-      </div>
-      <div className="toolbar">
-<button type="button" id="undo" onClick={()=>commands.current?.undo()} disabled={!view.canUndo} className="icon-button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す (Ctrl+Z)">
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-<path d="M4 9h10a6 6 0 0 1 0 12h-3 M9 4 4 9l5 5"/></svg></button>
-<button type="button" id="redo" onClick={()=>commands.current?.redo()} disabled={!view.canRedo} className="icon-button" title="やり直す (Ctrl+Shift+Z)" aria-label="やり直す (Ctrl+Shift+Z)">
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-<path d="M20 9H10a6 6 0 0 0 0 12h3 M15 4l5 5-5 5"/></svg></button>
-<button id="shortcutHelp" type="button" className="icon-button" aria-label="キーボードショートカット" title="キーボードショートカット" >
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<rect x="2" y="5" width="20" height="14" rx="2"/>
-<path d="M6 9h1m3 0h1m3 0h1m3 0h1M6 12h1m3 0h1m3 0h1m3 0h1M7 15h10"/></svg></button></div>
-    </nav>
     <section id="workspace" hidden={view.mode!=="diagram"} className="panel drawing" role="tabpanel" aria-labelledby="diagramMode">
-      <div id="drawingTools" hidden={view.mode!=="diagram"} className="drawing-head" role="group" aria-label="表示設定">
-        <div id="diagramTypes" role="group" aria-label="図の種類">
-<button type="button" className="icon-button" data-type="class" onClick={()=>commands.current?.changeType("class")} title="クラス図" aria-label="クラス図" aria-pressed={view.type==="class"}>
-<svg className="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-<rect x="10" y="2" width="12" height="9"/>
-<path d="M10 5H22M10 8H22M16 11V18M7 22V18H25V22"/>
-<rect x="1" y="22" width="12" height="9"/>
-<rect x="19" y="22" width="12" height="9"/>
-<path d="M1 25H13M19 25H31"/></svg></button>
-<button type="button" className="icon-button" data-type="sequence" onClick={()=>commands.current?.changeType("sequence")} title="シーケンス図" aria-label="シーケンス図" aria-pressed={view.type==="sequence"}>
-<svg className="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-<rect x="2" y="2" width="10" height="6"/>
-<rect x="20" y="2" width="10" height="6"/>
-<path d="M7 8V30M25 8V30" stroke-dasharray="2 3"/>
-<path d="M7 14H25l-4-3m4 3-4 3M25 23H7l4-3m-4 3 4 3"/></svg></button>
-<button type="button" className="icon-button" data-type="state" onClick={()=>commands.current?.changeType("state")} title="ステートマシン図" aria-label="ステートマシン図" aria-pressed={view.type==="state"}>
-<svg className="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-<circle cx="4" cy="7" r="2.5" fill="currentColor"/>
-<rect x="13" y="2" width="17" height="10" rx="3"/>
-<rect x="13" y="21" width="17" height="10" rx="3"/>
-<path d="M7 7H13M24 12V21l-3-4m3 4 3-4M18 21V12l-3 4m3-4 3 4M13 26H8"/>
-<circle cx="4" cy="26" r="3"/>
-<circle cx="4" cy="26" r="1" fill="currentColor"/></svg></button>
-<button type="button" className="icon-button" data-type="flow" onClick={()=>commands.current?.changeType("flow")} title="フローチャート" aria-label="フローチャート" aria-pressed={view.type==="flow"}>
-<svg className="icon" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-<rect x="10" y="1" width="12" height="6" rx="3"/>
-<path d="M16 7V11M16 11L24 17 16 23 8 17ZM8 17H5V25M24 17H27V25"/>
-<rect x="1" y="25" width="8" height="6"/>
-<rect x="23" y="25" width="8" height="6"/></svg></button></div>
-        <div className="zoom">
-<button type="button" id="minus" onClick={()=>commands.current?.zoomBy(1/1.25)} className="icon-button" title="縮小" aria-label="縮小">
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-<circle cx="10" cy="10" r="6.5"/>
-<path d="m15 15 6 6 M7 10h6"/></svg></button>
-<button type="button" id="zoom" onClick={()=>commands.current?.resetZoom()} title="倍率・位置をリセット" aria-label="倍率・位置をリセット">100%</button>
-<button type="button" id="plus" onClick={()=>commands.current?.zoomBy(1.25)} className="icon-button" title="拡大" aria-label="拡大">
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-<circle cx="10" cy="10" r="6.5"/>
-<path d="m15 15 6 6 M7 10h6 M10 7v6"/></svg></button>
-<button id="fit" onClick={()=>commands.current?.fitDrawing()} disabled={!view.editable} type="button" className="icon-button" aria-label="全体表示" title="全体表示" >
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<path d="M9 3H3v6M15 3h6v6M3 15v6h6M21 15v6h-6"/></svg></button></div>
-      </div>
       <div className="canvas-area">
         <div className="drawing-dock">
         <div id="drawingActions" className="floating-actions" role="group" aria-label="編集操作">
@@ -141,9 +70,8 @@ export function Workspace({view, canvasRef, commands}: {
 <span id="previewStatus" role="status" className={view.messages.previewStatus.error?"error":undefined}>{view.messages.previewStatus.text}</span></div>
 <iframe id="official" title="Mermaid公式プレビュー" sandbox="allow-scripts"></iframe></section></section>
   </section>
-  
-<Footer view={view} commands={commands}/>
 </main>
+<Footer view={view} commands={commands}/>
 <dialog id="helpDialog" aria-labelledby="helpHeading">
 <div className="dialog-head">
 <h2 id="helpHeading">キーボードショートカット</h2>
