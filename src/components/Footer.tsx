@@ -19,6 +19,7 @@ export function Footer({view,commands}:{view:WorkspaceView;commands:React.RefObj
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 <circle cx="10" cy="10" r="6.5"/>
 <path d="m15 15 6 6 M7 10h6"/></svg></button>
+<input id="zoomRange" type="range" min="25" max="400" defaultValue="100" aria-label="倍率（%）" disabled={!view.editable} onChange={event=>commands.current?.zoomTo(event.currentTarget.valueAsNumber/100)}/>
 <button type="button" id="plus" onClick={()=>commands.current?.zoomBy(1.25)} className="icon-button" title="拡大" aria-label="拡大">
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 <circle cx="10" cy="10" r="6.5"/>
