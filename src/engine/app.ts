@@ -44,6 +44,7 @@ interface Controls {
   official: HTMLIFrameElement;
   shortcutHelp: HTMLButtonElement;
   zoom: HTMLButtonElement;
+  zoomRange: HTMLInputElement;
 
 }
 /** @brief Connect drawing interactions to the shared React workspace and selected host.
@@ -132,6 +133,7 @@ function viewport(){
   canvas.setAttribute("width",String(w));canvas.setAttribute("height",String(h));
   canvas.style.backgroundSize=(20*view.scale)+"px "+(20*view.scale)+"px";
   canvas.style.backgroundPosition=(-view.x*view.scale)+"px "+(-view.y*view.scale)+"px";
+  $("zoomRange").valueAsNumber=Math.round(view.scale*100);
   $("zoom").textContent=Math.round(view.scale*100)+"%";
   positionDrawingControls();
 }
@@ -738,6 +740,55 @@ function saveDocument() {
   host.save?.();
 }
 
+/**
+ * @brief Copy a textual export while retaining the current document.
+ * @param [in] format Requested representation.
+ * @return Completion after clipboard access or an error notification.
+ */
+async function copyText(format: Parameters<WorkspaceCommands["copyText"]>[0]) {
+  try {
+    finishInline(true);
+    session.flush();
+    let text = session.document.source;
+    if (format === "json") {
+      text = JSON.stringify(JSON.parse(session.snapshot()), null, 2);
+    } else if (format === "svg") {
+      text = currentDrawing().source;
+    } else if (format === "csv") {
+      if (graph?.type !== "state") return;
+      text = transitionCsv(transitionTable(graph), activeTransitionNotes());
+    }
+    await navigator.clipboard.writeText(text);
+    status("status", "コピーしました。");
+  } catch (error) {
+    status("status", "コピーできませんでした。" + errorText(error), true);
+  }
+}
+
+/** @brief Print an independent snapshot without toolbars or viewport transforms. */
+function printDocument() {
+  const sheet = document.createElement("div");
+  sheet.id = "printSheet";
+  try {
+    finishInline(true);
+    session.flush();
+    if (mode === "diagram") {
+      const svg = new DOMParser().parseFromString(currentDrawing().source, "image/svg+xml");
+      sheet.append(svg.documentElement);
+    } else {
+      const text = document.createElement("pre");
+      text.textContent = mode === "table" && graph ? transitionCsv(transitionTable(graph), activeTransitionNotes()) : session.document.source;
+      sheet.append(text);
+    }
+    document.body.append(sheet);
+    window.print();
+  } catch (error) {
+    status("status", errorText(error), true);
+  } finally {
+    sheet.remove();
+  }
+}
+
 /** @brief Download the complete diagram including positions and transition notes. */
 function exportJson() {
   finishInline(true);
@@ -847,7 +898,7 @@ function preserveInline(trigger: WorkspaceMenu, option?: string){
   return (inline?.kind==="draft"&&trigger!=="exportMenu")||(inline?.kind==="message"&&trigger==="edgeMenu");
 }
 root.addEventListener("pointerdown",event=>{
-  if(!(event.target as Element | null)?.closest<HTMLElement>("#shapeMenu,#edgeMenu,#exportMenu,#shapePanel,#edgePanel,#exportPanel")){closeMenus();}
+  if(!(event.target as Element | null)?.closest<HTMLElement>("#shapeMenu,#edgeMenu,#exportMenu,#shapePanel,#edgePanel,#exportPanel,#copyMenu,#copyPanel")){closeMenus();}
 }, {signal: bindings.signal});
 $("exportPanel").addEventListener("click",event=>{
   if((event.target as Element | null)?.closest<HTMLElement>("button")){closeMenus();}
@@ -908,8 +959,8 @@ return {
   newDocument,
   openDocument,
   saveDocument,
-  exportJson, exportSource, exportCsv, exportSvg, copyPng, exportRecovery,
-  changeType, zoomBy:factor=>zoomAt(view.scale*factor), resetZoom, fitDrawing, resetLayout,
+  exportJson, exportSource, exportCsv, exportSvg, copyText, printDocument, copyPng, exportRecovery,
+  changeType, zoomTo:zoomAt, zoomBy:factor=>zoomAt(view.scale*factor), resetZoom, fitDrawing, resetLayout,
   duplicate, remove, toggleRoute, continueDrawing, pickShape, pickEdge, toggleMenu, closeMenus, preserveInline,
   saveNote: saveTableNote, layout:()=>{if(graph&&mode==="diagram"){viewport();}},
   undo: () => restore("undo"),
