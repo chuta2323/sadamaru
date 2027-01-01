@@ -8,6 +8,8 @@ import type {WorkspaceCommands, WorkspaceView} from '../application/workspace-vi
  * @return Editor header.
  */
 export function Header({hosted, commands, view}: {hosted: boolean; commands: React.RefObject<WorkspaceCommands | null>; view:WorkspaceView}) {
+  const showDiagram = view.mode === "mermaid";
+  const switchLabel = showDiagram ? "作図へ" : "Mermaidコードへ";
   const file = useRef<HTMLInputElement>(null);
 
   /** @brief Pass the selected file to the editor and allow opening it again.
@@ -31,11 +33,22 @@ export function Header({hosted, commands, view}: {hosted: boolean; commands: Rea
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z M14 2v6h6 M12 12v6 M9 15h6"/></svg></button>
 <button type="button" id="open" hidden={hosted} onClick={() => file.current?.click()} className="icon-button" title="JSON・Mermaidを開く" aria-label="JSON・Mermaidを開く">
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 18V5a2 2 0 0 1 2-2h5l3 3h7a2 2 0 0 1 2 2 M2 18l3-7h17l-3 9H4a2 2 0 0 1-2-2Z"/></svg></button>
-    <button id="exportMenu" type="button" className="icon-button" aria-label="保存・エクスポート" title="保存・エクスポート" aria-expanded={view.menu==="exportMenu"} aria-controls="exportPanel" onClick={()=>commands.current?.toggleMenu("exportMenu")}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h9V3 M7 21v-8h10v8"/></svg></button>
+    <button id="exportMenu" type="button" className="icon-button" aria-label="保存" title="保存" aria-expanded={view.menu==="exportMenu"} aria-controls="exportPanel" onClick={()=>commands.current?.toggleMenu("exportMenu")}>
+<svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h12l4 4v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z M7 3v6h9V3 M7 21v-8h10v8"/></svg> ▾</button>
+      <button type="button" id="copyMenu" className="icon-button" title="クリップボードにコピー" aria-label="クリップボードにコピー" aria-expanded={view.menu==="copyMenu"} aria-controls="copyPanel" onClick={()=>commands.current?.toggleMenu("copyMenu")}>
+<svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1 M9 3h6v4H9Z M15 5h2a2 2 0 0 1 2 2v2 M10 14h12 M18 10l4 4-4 4"/></svg> ▾</button>
+    {!hosted && <button type="button" id="print" className="icon-button" title="印刷" aria-label="印刷" disabled={view.mode==="diagram"&&!view.canExportDrawing} onClick={()=>commands.current?.printDocument()}>
+      <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8V3h12v5 M6 18H4a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-2 M6 14h12v7H6Z M17 11h1"/></svg>
+    </button>}
+    <div id="copyPanel" className="menu export-panel" role="group" aria-label="コピー形式" hidden={view.menu!=="copyMenu"} onClick={()=>commands.current?.closeMenus()}>
+      <button type="button" onClick={()=>void commands.current?.copyText("json")}>JSON</button>
+      <button type="button" onClick={()=>void commands.current?.copyText("mermaid")}>Mermaid (.mmd)</button>
+      <button type="button" hidden={!view.tableAvailable} onClick={()=>void commands.current?.copyText("csv")}>状態遷移表 (.csv)</button>
+      <button type="button" hidden={view.mode!=="diagram"} disabled={!view.canExportDrawing} onClick={()=>void commands.current?.copyText("svg")}>SVG</button>
       <button type="button" id="pngCopy" hidden={view.mode!=="diagram"} disabled={!view.canCopy} onClick={()=>void commands.current?.copyPng()} className="icon-button" title="PNGをクリップボードにコピー (Ctrl+Shift+C)" aria-label="PNGをクリップボードにコピー">
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 5H6a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-1 M9 3h6v4H9Z M15 5h2a2 2 0 0 1 2 2v2 M10 14h12 M18 10l4 4-4 4"/></svg>
-</button>
+PNG</button>
+    </div>
     <input id="file" ref={file} onChange={openFile} type="file" accept=".json,.mmd,.mermaid,.txt" hidden/>
     <div id="exportPanel" className="menu export-panel" role="group" aria-label="エクスポート形式" hidden={view.menu!=="exportMenu"}>
       <button type="button" id="save" onClick={() => commands.current?.exportJson()} className="icon-button" title="JSON保存 (Ctrl+S)" aria-label="JSON保存 (Ctrl+S)">
@@ -52,20 +65,20 @@ export function Header({hosted, commands, view}: {hosted: boolean; commands: Rea
   </div>
   </div>
     <nav className="workspace-bar" aria-label="編集画面と履歴">
-      <div className="tabs" role="tablist" aria-label="編集画面">
-        <button id="diagramMode" type="button" className="icon-button" aria-label="UML作図" title="UML作図" role="tab" aria-selected={view.mode === "diagram"} aria-controls="workspace" aria-pressed={view.mode === "diagram"} onClick={() => commands.current?.selectMode("diagram")}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <div className="tabs" role="group" aria-label="編集画面">
+        <button id={showDiagram ? "diagramMode" : "mermaidMode"} type="button" className="icon-button" aria-label={switchLabel} title={switchLabel} aria-controls={showDiagram ? "workspace" : "mermaidWorkspace"} onClick={()=>commands.current?.selectMode(showDiagram ? "diagram" : "mermaid")}>
+          {showDiagram ? <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <rect x="8" y="2" width="8" height="6" rx="1"/>
 <path d="M12 8v6M6 16v-3h12v3"/>
 <rect x="2" y="16" width="8" height="6" rx="1"/>
-<rect x="14" y="16" width="8" height="6" rx="1"/></svg></button>
-        <button id="tableMode" type="button" className="icon-button" aria-label="状態遷移表" title="状態遷移表" role="tab" aria-selected={view.mode === "table"} aria-controls="tableWorkspace" aria-pressed={view.mode === "table"} onClick={() => commands.current?.selectMode("table")} hidden={!view.tableAvailable}>
+<rect x="14" y="16" width="8" height="6" rx="1"/></svg> : <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+<path d="M3 18V6l5 6 5-6v12M18 6v12M15 15l3 3 3-3"/></svg>}
+        </button>
+        <button id="tableMode" type="button" className="icon-button" aria-label="状態遷移表" title="状態遷移表" aria-controls="tableWorkspace" aria-pressed={view.mode === "table"} onClick={() => commands.current?.selectMode(view.mode==="table" ? "diagram" : "table")} hidden={!view.tableAvailable}>
 <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
 <rect x="3" y="4" width="18" height="16" rx="2"/>
 <path d="M3 9h18M3 14h18M10 4v16M16 4v16"/></svg></button>
-        <button id="mermaidMode" type="button" className="icon-button" aria-label="Mermaid" title="Mermaid" role="tab" aria-selected={view.mode === "mermaid"} aria-controls="mermaidWorkspace" aria-pressed={view.mode === "mermaid"} onClick={() => commands.current?.selectMode("mermaid")}>
-<svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
-<path d="M3 18V6l5 6 5-6v12M18 6v12M15 15l3 3 3-3"/></svg></button>
+        
       </div>
       <div className="toolbar">
 <button type="button" id="undo" onClick={()=>commands.current?.undo()} disabled={!view.canUndo} className="icon-button" title="元に戻す (Ctrl+Z)" aria-label="元に戻す (Ctrl+Z)">
